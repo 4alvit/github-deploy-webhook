@@ -1,55 +1,52 @@
 # github-deploy-webhook
 
-GitHub deploy webhook + Cloudflare Tunnel ingress for Victron home lab
-(Cerbo / Synology / Portainer). Extracted from
-[`inverter-monitoring/webhook`](https://github.com/victron-venus/inverter-monitoring).
+GitHub deploy webhook for Victron home lab (Cerbo / Synology / Portainer).
+Extracted from [`inverter-monitoring/webhook`](https://github.com/victron-venus/inverter-monitoring).
 
-## Why a separate repo
+## Runtime
 
-- One webhook endpoint was becoming the deploy brain for many projects
-- Secrets (SSH to Cerbo, `docker.sock`, webhook HMAC) should not live inside
-  the monitoring compose stack
-- Cloudflare Tunnel / Access IaC belongs next to the service that owns the
-  public hostname
+Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
+(managed by [`terraform-portainer-synology`](https://github.com/4alvit/terraform-portainer-synology)
+`deployments/github-deploy-webhook`), not as an ad-hoc `docker compose` one-liner
+or as a profile inside `inverter-monitoring`.
+
+| | |
+|--|--|
+| Host | Synology (`192.168.167.25`) |
+| Port | `9001` → container `9000` |
+| Container | `deploy-webhook` |
+| Image | `github-deploy-webhook:latest` (build on NAS or push to GHCR later) |
+| Orchestration | Portainer + Terraform (`portainer-github-deploy-webhook` HCP workspace) |
+
+Cloudflare Tunnel / DNS IaC lives in [`terraform/`](./terraform/) (opt-in).
 
 ## Layout
 
 ```
 app/                 Flask webhook (server.py, deploy-local.sh, Dockerfile)
-compose/             Standalone docker-compose for Synology
-terraform/           Cloudflare DNS + optional tunnel ingress (opt-in)
+compose/             Compose used by Portainer (same file mirrored in TF repo)
+terraform/           Cloudflare DNS + optional tunnel ingress
 ```
 
-## Current handlers (parity with inverter-monitoring)
+## Handlers (parity)
 
 | Event | Repo | Action |
 |-------|------|--------|
-| `push` (main) | `inverter-monitoring` | `deploy-local.sh` — pull telegraf/promtail/grafana, restart containers |
-| `release` | `inverter-control` | SSH Cerbo → `update.sh` for release tag |
+| `push` (main) | `inverter-monitoring` | `deploy-local.sh` — telegraf/promtail/grafana + container restart |
+| `release` | `inverter-control` | SSH Cerbo → `update.sh` |
 | `release` | `inverter-dashboard` | Restart dashboard container |
 
-Next: route Synology stack updates through per-stack
-`terraform-portainer-synology` applies (separate remote states).
+## Cutover from inverter-monitoring
+
+1. Build image on Synology from this repo (or retag existing `inverter-monitoring-webhook`)
+2. Copy SSH keys to `/volume1/docker/github-deploy-webhook/ssh-root`
+3. Set `WEBHOOK_SECRET` in Portainer / TF env
+4. Stop legacy: `docker stop deploy-webhook` (compose profile `webhook` in inverter-monitoring)
+5. `terraform apply` in `terraform-portainer-synology/deployments/github-deploy-webhook`
+6. Point GitHub webhooks at the same URL (port unchanged)
 
 ## Security
 
-- GitHub `X-Hub-Signature-256` HMAC (`WEBHOOK_SECRET`) is the auth gate
-- Prefer **no** Cloudflare Access JWT on the webhook hostname (GitHub cannot
-  send Access service-token headers). Use HMAC + CF WAF rate limits instead
-- Tunnel ingress management is **off by default** (`manage_tunnel_config=false`)
-  so an apply cannot wipe other hostnames on a shared tunnel
-
-## Run on Synology
-
-```bash
-cd compose
-export WEBHOOK_SECRET=...
-export INVERTER_MONITORING_DIR=/volume1/docker/inverter-monitoring
-docker compose up -d --build
-```
-
-Point the GitHub webhook(s) at `https://<hostname>/webhook`.
-
-## Cloudflare Terraform
-
-See [`terraform/`](./terraform/). Set variables locally; never commit secrets.
+- Auth = GitHub `X-Hub-Signature-256` (`WEBHOOK_SECRET`)
+- No Cloudflare Access JWT on the webhook hostname (GitHub cannot send Access headers)
+- Tunnel ingress management off by default (`manage_tunnel_config=false`)

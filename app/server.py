@@ -41,7 +41,25 @@ OBSERVABILITY_REMOTE_DIR = os.environ.get(
     "OBSERVABILITY_REMOTE_DIR", "/home/alvit/deploy/mqtt-observability-opentelemetry"
 )
 
+# Terraform → Portainer redeploy (Synology stacks already in Portainer)
+# Prefer SSH to TF_DEPLOY_HOST (Mac/NAS with terraform + checkout). If unset, try local.
+TF_DEPLOY_HOST = os.environ.get("TF_DEPLOY_HOST", "")
+TF_DEPLOY_ROOT = os.environ.get(
+    "TF_DEPLOY_ROOT", "/volume1/docker/terraform-portainer-synology"
+)
+PORTAINER_URL = os.environ.get("PORTAINER_URL", "http://192.168.167.25:9000")
+# TF_TOKEN_app_terraform_io / TFE_TOKEN and TF_VAR_portainer_api_key must be in
+# the process env (or on TF_DEPLOY_HOST) — never log them.
+
 TAG_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+# GitHub/GitLab repo name → Portainer stack slug (Terraform deployments/<slug>)
+PORTAINER_STACK_TARGETS = {
+    "inverter-dashboard": "inverter-dashboard",
+    # inverter-monitoring: Portainer cutover paused — keep deploy-local.sh until
+    # user chooses (A) Portainer on Synology vs (B) migrate to k3s.
+}
 
 # Map GitHub/GitLab project names → k3s deploy targets
 K3S_TARGETS = {
@@ -127,25 +145,87 @@ def update_inverter_control(tag: str) -> tuple:
     return True, f"Updated to {tag}"
 
 
-def update_inverter_dashboard(tag: str) -> tuple:
-    """Trigger inverter-dashboard self-update."""
-    logger.info("Triggering inverter-dashboard update to %s", sanitize_for_logging(tag))
-    success, output = run_command(
-        [
-            "curl",
-            "-s",
-            "--unix-socket",
-            "/var/run/docker.sock",
-            "-X",
-            "POST",
-            "http://localhost/containers/inverter-dashboard/restart",
-        ],
-        timeout=60,
+def _terraform_apply_cmd(stack_slug: str) -> str:
+    """Shell snippet: init+apply one stack under TF_DEPLOY_ROOT/deployments/<slug>."""
+    root = TF_DEPLOY_ROOT.rstrip("/")
+    # Quote paths for remote shell; slug already validated.
+    return (
+        "set -euo pipefail; "
+        f"cd {root!r}/deployments/{stack_slug} && "
+        "terraform init -input=false && "
+        "terraform apply -input=false -auto-approve"
     )
-    if success:
-        return True, f"Restarted dashboard container to update to {tag}"
-    logger.warning("Dashboard update failed: %s", sanitize_for_logging(output))
-    return False, "Failed: see server logs"
+
+
+def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
+    """Redeploy a Portainer-managed stack via Terraform apply (local exec + HCP state).
+
+    Prefer SSH to TF_DEPLOY_HOST when set; otherwise run terraform locally
+    (e.g. when the webhook image mounts the checkout + terraform binary).
+    """
+    if not SLUG_PATTERN.fullmatch(stack_slug):
+        logger.warning("Rejected stack_slug with invalid format")
+        return False, "Failed: invalid stack slug"
+
+    env_exports = []
+    if PORTAINER_URL:
+        env_exports.append(f"export TF_VAR_portainer_url={PORTAINER_URL!r}")
+    # Pass through tokens already in this process env without logging values.
+    for key in (
+        "TF_TOKEN_app_terraform_io",
+        "TFE_TOKEN",
+        "TF_VAR_portainer_api_key",
+        "PORTAINER_API_KEY",
+    ):
+        val = os.environ.get(key)
+        if val:
+            if key == "PORTAINER_API_KEY" and not os.environ.get("TF_VAR_portainer_api_key"):
+                env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
+            elif key != "PORTAINER_API_KEY":
+                env_exports.append(f"export {key}={val!r}")
+    if extra_env:
+        for k, v in extra_env.items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
+                return False, "Failed: invalid env name"
+            env_exports.append(f"export {k}={v!r}")
+
+    remote = "; ".join(env_exports + [_terraform_apply_cmd(stack_slug)])
+    logger.info(
+        "Portainer TF redeploy slug=%s host=%s root=%s",
+        sanitize_for_logging(stack_slug),
+        sanitize_for_logging(TF_DEPLOY_HOST or "local"),
+        sanitize_for_logging(TF_DEPLOY_ROOT),
+    )
+
+    if TF_DEPLOY_HOST:
+        success, output = run_command(["ssh", TF_DEPLOY_HOST, remote], timeout=600)
+    else:
+        success, output = run_command(["bash", "-lc", remote], timeout=600)
+
+    if not success:
+        logger.warning("TF redeploy failed: %s", sanitize_for_logging(output))
+        return False, "Failed: see server logs"
+    return True, f"Terraform applied stack {stack_slug}"
+
+
+def update_inverter_dashboard(tag: str) -> tuple:
+    """Update inverter-dashboard Portainer stack via Terraform apply."""
+    if not TAG_PATTERN.fullmatch(tag):
+        logger.warning("Rejected release tag with invalid format")
+        return False, "Failed: invalid tag format"
+
+    logger.info(
+        "Updating inverter-dashboard via Terraform (tag=%s)",
+        sanitize_for_logging(tag),
+    )
+    # Image pin lives in deployments/inverter-dashboard/compose.yml; optional
+    # EXTRA step can rewrite the tag before apply when TF_DEPLOY_HOST has the
+    # checkout. For :latest + Watchtower, apply still forces Portainer refresh.
+    extra = None
+    if tag and tag != "latest":
+        # Hint for remote hook scripts; compose rewrite is optional.
+        extra = {"INVERTER_DASHBOARD_TAG": tag}
+    return redeploy_portainer_stack("inverter-dashboard", extra_env=extra)
 
 
 def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
@@ -206,7 +286,12 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
 
 
 def run_deploy_script():
-    """Execute the Synology deploy script and handle results."""
+    """DEPRECATED path for inverter-monitoring (docker.sock restarts).
+
+    Kept until inverter-monitoring is either (A) adopted as a Portainer stack
+    on Synology or (B) migrated to k3s. Do not use for new Synology stacks —
+    use redeploy_portainer_stack() instead.
+    """
     try:
         result = subprocess.run(
             [DEPLOY_SCRIPT], capture_output=True, text=True, timeout=300, check=False
@@ -326,9 +411,13 @@ def handle_github_release(payload: dict):
     if repo == "inverter-control":
         success, msg = update_inverter_control(tag)
         results["inverter-control"] = {"success": success, "message": msg}
-    elif repo == "inverter-dashboard":
-        success, msg = update_inverter_dashboard(tag)
-        results["inverter-dashboard"] = {"success": success, "message": msg}
+    elif repo in PORTAINER_STACK_TARGETS:
+        slug = PORTAINER_STACK_TARGETS[repo]
+        if slug == "inverter-dashboard":
+            success, msg = update_inverter_dashboard(tag)
+        else:
+            success, msg = redeploy_portainer_stack(slug)
+        results[slug] = {"success": success, "message": msg}
     elif repo in K3S_TARGETS:
         success, msg = redeploy_k3s(K3S_TARGETS[repo], tag=tag)
         results[K3S_TARGETS[repo]] = {"success": success, "message": msg}
@@ -360,12 +449,23 @@ def handle_github_push(payload: dict):
         commits = payload.get("commits", [])
         pusher = payload.get("pusher", {}).get("name", "unknown")
         logger.info(
-            "Received push to %s by %s (%s commits)",
+            "Received push to %s by %s (%s commits) — legacy deploy-local "
+            "(Portainer cutover paused; awaiting A=Portainer vs B=k3s)",
             sanitize_for_logging(branch),
             sanitize_for_logging(pusher),
             len(commits),
         )
+        # Still sync configs + restart via deploy-local.sh until decision.
         return run_deploy_script()
+
+    if repo in PORTAINER_STACK_TARGETS:
+        slug = PORTAINER_STACK_TARGETS[repo]
+        success, msg = redeploy_portainer_stack(slug)
+        status = "deployed" if success else "failed"
+        code = 200 if success else 500
+        return jsonify(
+            {"status": status, "stack": slug, "message": msg, "via": "terraform"}
+        ), code
 
     if repo in K3S_TARGETS:
         return route_k3s_or_ignore(repo, tag="latest")

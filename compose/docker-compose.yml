@@ -14,8 +14,15 @@ services:
       - K3S_HOST=${K3S_HOST:-h7}
       - ENERGY_RAG_REMOTE_DIR=${ENERGY_RAG_REMOTE_DIR:-/home/alvit/deploy/energy-data-rag-pipeline}
       - OBSERVABILITY_REMOTE_DIR=${OBSERVABILITY_REMOTE_DIR:-/home/alvit/deploy/mqtt-observability-opentelemetry}
+      - TF_DEPLOY_HOST=${TF_DEPLOY_HOST:-}
+      - TF_DEPLOY_ROOT=${TF_DEPLOY_ROOT:-/volume1/docker/terraform-portainer-synology}
+      - PORTAINER_URL=${PORTAINER_URL:-http://192.168.167.25:9000}
+      - TF_TOKEN_app_terraform_io=${TF_TOKEN_app_terraform_io:-}
+      - TF_VAR_portainer_api_key=${TF_VAR_portainer_api_key:-}
     volumes:
-      # telegraf/promtail/grafana targets still live under inverter-monitoring checkout
+      # telegraf/promtail/grafana targets still live under inverter-monitoring checkout (legacy path)
       - /volume1/docker/inverter-monitoring:/deploy:rw
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/github-deploy-webhook/ssh-root:/root/.ssh:ro
+      # After syncing terraform-portainer-synology onto the NAS, uncomment:
+      # - /volume1/docker/terraform-portainer-synology:/volume1/docker/terraform-portainer-synology:ro

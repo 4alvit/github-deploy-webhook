@@ -1,4 +1,4 @@
-# github-webhook-cf
+# github-deploy-webhook
 
 GitHub deploy webhook + Cloudflare Tunnel ingress for Victron home lab
 (Cerbo / Synology / Portainer). Extracted from

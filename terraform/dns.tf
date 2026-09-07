@@ -6,5 +6,5 @@ resource "cloudflare_dns_record" "webhook" {
   content = var.tunnel_cname_target
   proxied = true
   ttl     = 1
-  comment = "github-webhook-cf deploy ingress"
+  comment = "github-deploy-webhook deploy ingress"
 }

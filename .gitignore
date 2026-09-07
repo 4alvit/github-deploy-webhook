@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.env
+*.tfvars
+!*.tfvars.example
+.terraform/
+*.tfstate
+*.tfstate.*
+local.generated.*
+ssh-root/
+.DS_Store

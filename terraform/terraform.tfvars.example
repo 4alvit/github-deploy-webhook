@@ -1,0 +1,9 @@
+account_xyz          = "your-account-id"
+email_xyz            = "you@example.com"
+key_xyz              = "your-global-api-key"
+zone_id              = "your-zone-id"
+webhook_hostname     = "deploy.example.com"
+tunnel_cname_target  = "<tunnel-uuid>.cfargotunnel.com"
+# manage_tunnel_config = false
+# tunnel_id            = ""
+# tunnel_origin_service = "http://127.0.0.1:9001"

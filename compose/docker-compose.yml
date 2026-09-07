@@ -1,0 +1,17 @@
+# Deploy webhook — run on Synology (standalone, not inside inverter-monitoring)
+services:
+  webhook:
+    build: ../app
+    container_name: deploy-webhook
+    restart: unless-stopped
+    ports:
+      - "9001:9000"
+    environment:
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET}
+      - DEPLOY_SCRIPT=/app/deploy-local.sh
+      - CERBO_HOST=${CERBO_HOST:-Cerbo}
+    volumes:
+      # inverter-monitoring checkout (telegraf/promtail/grafana targets) — adjust path
+      - ${INVERTER_MONITORING_DIR:-/volume1/docker/inverter-monitoring}:/deploy:rw
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${SSH_DIR:-./ssh-root}:/root/.ssh:ro

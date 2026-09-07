@@ -66,6 +66,16 @@ PORTAINER_STACK_TARGETS = {
     "ottplay-foss": "ottplay-foss",
 }
 
+# stack_slug → (image name without tag, strip leading v for registry semver tags)
+# ottplay: Docker Hub alvit/ottplay-foss (CI docker-publish semver strips v)
+# solar: local NAS image only (build-on-NAS); CI has no container publish
+# inverter-dashboard: Docker Hub alvit/inverter-dashboard
+PORTAINER_IMAGE_TARGETS = {
+    "ottplay-foss": ("alvit/ottplay-foss", True),
+    "solar-forecast": ("solar-forecast-solar-forecast", True),
+    "inverter-dashboard": ("alvit/inverter-dashboard", True),
+}
+
 # Map GitHub/GitLab project names → k3s deploy targets
 K3S_TARGETS = {
     "energy-data-rag-pipeline": "energy-rag",
@@ -259,24 +269,140 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
     return True, f"Terraform applied stack {stack_slug}"
 
 
-def update_inverter_dashboard(tag: str) -> tuple:
-    """Update inverter-dashboard Portainer stack via Terraform apply."""
+def _normalize_image_tag(tag: str, strip_v: bool) -> str:
+    """Map a git release tag to a container image tag."""
+    if strip_v and len(tag) > 1 and tag.startswith("v") and tag[1].isdigit():
+        return tag[1:]
+    return tag
+
+
+def pin_compose_image_on_tf_host(stack_slug: str, image_name: str, tag: str) -> tuple:
+    """Materialize compose.yml from redacted and pin image:name:tag on TF host.
+
+    compose.yml is gitignored (may hold secrets on some stacks); redacted is
+    committed. Release deploys copy redacted → compose then rewrite the image line
+    so Portainer gets a concrete tag (not only an env hint).
+    """
+    if not SLUG_PATTERN.fullmatch(stack_slug):
+        return False, "Failed: invalid stack slug"
+    if not TAG_PATTERN.fullmatch(tag):
+        return False, "Failed: invalid tag format"
+    if not re.fullmatch(r"[A-Za-z0-9_./-]+", image_name):
+        return False, "Failed: invalid image name"
+
+    root = TF_DEPLOY_ROOT.rstrip("/")
+    # Python pin on the remote host — avoid sed quoting pitfalls.
+    py = (
+        "import re, pathlib, sys\n"
+        f"tag = {tag!r}\n"
+        f"image = {image_name!r}\n"
+        "p = pathlib.Path('compose.yml')\n"
+        "text = p.read_text()\n"
+        "pat = re.compile(r'(^\\s*image:\\s*)' + re.escape(image) + r'(?:\\S+)?\\s*$', re.M)\n"
+        "new, n = pat.subn(r'\\g<1>' + image + ':' + tag, text, count=1)\n"
+        "if n != 1:\n"
+        "    sys.stderr.write(f'pin failed: expected 1 image line for {image}, got {n}\\n')\n"
+        "    sys.exit(1)\n"
+        "p.write_text(new)\n"
+        "print(f'pinned {image}:{tag}')\n"
+    )
+    remote = (
+        "set -euo pipefail; "
+        f"{_tf_path_export()}; "
+        f"cd {root!r}/deployments/{stack_slug} && "
+        "if [ ! -f compose.redacted.yml ]; then "
+        "  echo 'missing compose.redacted.yml' >&2; exit 1; "
+        "fi; "
+        "cp -f compose.redacted.yml compose.yml; "
+        f"python3 -c {py!r}"
+    )
+    logger.info(
+        "Pinning compose image slug=%s image=%s tag=%s",
+        sanitize_for_logging(stack_slug),
+        sanitize_for_logging(image_name),
+        sanitize_for_logging(tag),
+    )
+    if TF_DEPLOY_HOST:
+        return run_command(["ssh", TF_DEPLOY_HOST, remote], timeout=120)
+    return run_command(["bash", "-lc", remote], timeout=120)
+
+
+def deploy_portainer_image_release(stack_slug: str, tag: str) -> tuple:
+    """Pull TF checkout, pin image tag in compose, then terraform apply.
+
+    Order matters: pin after git pull so origin/main compose.redacted is the base.
+    """
+    if not SLUG_PATTERN.fullmatch(stack_slug):
+        return False, "Failed: invalid stack slug"
     if not TAG_PATTERN.fullmatch(tag):
         logger.warning("Rejected release tag with invalid format")
         return False, "Failed: invalid tag format"
 
+    image_info = PORTAINER_IMAGE_TARGETS.get(stack_slug)
+    image_tag = tag
+    if image_info:
+        image_name, strip_v = image_info
+        image_tag = _normalize_image_tag(tag, strip_v)
+
+    extra = {"TF_VAR_image_tag": image_tag}
+    if stack_slug == "inverter-dashboard":
+        extra["INVERTER_DASHBOARD_TAG"] = image_tag
+
+    env_exports = []
+    if PORTAINER_URL:
+        env_exports.append(f"export TF_VAR_portainer_url={PORTAINER_URL!r}")
+    for key in (
+        "TF_TOKEN_app_terraform_io",
+        "TFE_TOKEN",
+        "TF_VAR_portainer_api_key",
+        "PORTAINER_API_KEY",
+    ):
+        val = os.environ.get(key)
+        if val:
+            if key == "PORTAINER_API_KEY" and not os.environ.get("TF_VAR_portainer_api_key"):
+                env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
+            elif key != "PORTAINER_API_KEY":
+                env_exports.append(f"export {key}={val!r}")
+    for k, v in extra.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
+            return False, "Failed: invalid env name"
+        env_exports.append(f"export {k}={v!r}")
+
+    def _run_remote(remote: str):
+        if TF_DEPLOY_HOST:
+            return run_command(["ssh", TF_DEPLOY_HOST, remote], timeout=600)
+        return run_command(["bash", "-lc", remote], timeout=600)
+
     logger.info(
-        "Updating inverter-dashboard via Terraform (tag=%s)",
-        sanitize_for_logging(tag),
+        "Updating Portainer stack via Terraform (slug=%s tag=%s)",
+        sanitize_for_logging(stack_slug),
+        sanitize_for_logging(image_tag),
     )
-    # Image pin lives in deployments/inverter-dashboard/compose.yml; optional
-    # EXTRA step can rewrite the tag before apply when TF_DEPLOY_HOST has the
-    # checkout. For :latest + Watchtower, apply still forces Portainer refresh.
-    extra = None
-    if tag and tag != "latest":
-        # Hint for remote hook scripts; compose rewrite is optional.
-        extra = {"INVERTER_DASHBOARD_TAG": tag}
-    return redeploy_portainer_stack("inverter-dashboard", extra_env=extra)
+
+    pull_remote = "; ".join(env_exports + [_terraform_pull_cmd()])
+    success, output = _run_remote(pull_remote)
+    if not success:
+        logger.warning("TF git pull failed: %s", sanitize_for_logging(output))
+        return False, "Failed: git pull on TF host (see server logs)"
+
+    if image_info:
+        image_name, _strip = image_info
+        ok, msg = pin_compose_image_on_tf_host(stack_slug, image_name, image_tag)
+        if not ok:
+            logger.warning("Compose image pin failed: %s", sanitize_for_logging(msg))
+            return False, "Failed: compose image pin (see server logs)"
+
+    apply_remote = "; ".join(env_exports + [_terraform_apply_cmd(stack_slug)])
+    success, output = _run_remote(apply_remote)
+    if not success:
+        logger.warning("TF redeploy failed: %s", sanitize_for_logging(output))
+        return False, "Failed: see server logs"
+    return True, f"Terraform applied stack {stack_slug} image_tag={image_tag}"
+
+
+def update_inverter_dashboard(tag: str) -> tuple:
+    """Update inverter-dashboard Portainer stack via pin + Terraform apply."""
+    return deploy_portainer_image_release("inverter-dashboard", tag)
 
 
 def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
@@ -540,8 +666,8 @@ def handle_github_release(payload: dict):
         results["inverter-control"] = {"success": success, "message": msg}
     elif repo in PORTAINER_STACK_TARGETS:
         slug = PORTAINER_STACK_TARGETS[repo]
-        if slug == "inverter-dashboard":
-            success, msg = update_inverter_dashboard(tag)
+        if slug in PORTAINER_IMAGE_TARGETS:
+            success, msg = deploy_portainer_image_release(slug, tag)
         else:
             success, msg = redeploy_portainer_stack(slug)
         results[slug] = {"success": success, "message": msg}
@@ -564,6 +690,23 @@ def handle_github_push(payload: dict):
     # Tag pushes on GitHub also arrive as push with refs/tags/
     if ref.startswith("refs/tags/"):
         tag = ref.replace("refs/tags/", "")
+        if repo in PORTAINER_STACK_TARGETS:
+            slug = PORTAINER_STACK_TARGETS[repo]
+            if slug in PORTAINER_IMAGE_TARGETS:
+                success, msg = deploy_portainer_image_release(slug, tag)
+            else:
+                success, msg = redeploy_portainer_stack(slug)
+            status = "deployed" if success else "failed"
+            code = 200 if success else 500
+            return jsonify(
+                {
+                    "status": status,
+                    "stack": slug,
+                    "tag": tag,
+                    "message": msg,
+                    "via": "tag-push+terraform",
+                }
+            ), code
         if repo in K3S_TARGETS:
             return route_k3s_or_ignore(repo, tag=tag)
         return jsonify({"status": "ignored", "reason": "tag push for unknown repo"})

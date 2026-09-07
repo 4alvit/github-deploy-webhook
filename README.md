@@ -31,6 +31,7 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 |-------|----------------|--------|
 | `push` (main) | `inverter-monitoring` | **Sync configs** into `/volume1/docker/inverter-monitoring` then **`redeploy_portainer_stack('inverter-monitoring')`** (TF apply). `deploy-local.sh` is emergency fallback only |
 | `release` | `inverter-control` | SSH Cerbo → `update.sh` |
+| `push` (main) | `deployment-infrastructure` | Per-stack **`terraform apply`** for each touched `deployments/<slug>/` (git pull on `TF_DEPLOY_HOST` first) |
 | `release` / `push` | `inverter-dashboard` | **`redeploy_portainer_stack`** → Terraform apply on `deployments/inverter-dashboard` |
 | `push` / `release` / tag | `energy-data-rag-pipeline` | SSH `K3S_HOST` (default `example-worker`) → energy-rag redeploy |
 | `push` / tag | `mqtt-observability-opentelemetry` | SSH `example-worker` → observability redeploy |

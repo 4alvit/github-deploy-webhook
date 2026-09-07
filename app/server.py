@@ -156,12 +156,14 @@ def _tf_path_export() -> str:
 
 
 def _terraform_pull_cmd() -> str:
-    """Fast-forward TF_DEPLOY_ROOT so apply sees the commit that triggered us."""
+    """Update TF_DEPLOY_ROOT to origin/main so apply sees the triggering commit."""
     root = TF_DEPLOY_ROOT.rstrip("/")
     return (
         "set -euo pipefail; "
         f"{_tf_path_export()}; "
-        f"cd {root!r} && git fetch origin && git pull --ff-only"
+        f"cd {root!r} && "
+        "git fetch origin main && "
+        "git checkout -B main origin/main"
     )
 
 

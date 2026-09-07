@@ -29,12 +29,33 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 
 | Event | Repo / project | Action |
 |-------|----------------|--------|
-| `push` (main) | `inverter-monitoring` | `deploy-local.sh` — telegraf/promtail/grafana |
+| `push` (main) | `inverter-monitoring` | **Legacy** `deploy-local.sh` (config sync + docker.sock restart). Portainer/TF cutover **paused** pending (A) Portainer on Synology vs (B) migrate to k3s |
 | `release` | `inverter-control` | SSH Cerbo → `update.sh` |
-| `release` | `inverter-dashboard` | Restart dashboard container |
+| `release` / `push` | `inverter-dashboard` | **`redeploy_portainer_stack`** → Terraform apply on `deployments/inverter-dashboard` |
 | `push` / `release` / tag | `energy-data-rag-pipeline` | SSH `K3S_HOST` (default `example-worker`) → energy-rag redeploy |
 | `push` / tag | `mqtt-observability-opentelemetry` | SSH `example-worker` → observability redeploy |
 | GitLab push/tag | same project names | same k3s targets via `/webhook/gitlab` |
+
+### Portainer / Terraform redeploy
+
+For stacks already managed under `deployment-infrastructure/deployments/<slug>`:
+
+1. Webhook calls `redeploy_portainer_stack(slug)`.
+2. Prefer **SSH** to `TF_DEPLOY_HOST` (a host with Terraform + checkout + HCP token). If unset, run Terraform **locally** inside the container / on the NAS.
+3. Command: `cd $TF_DEPLOY_ROOT/deployments/<slug> && terraform init -input=false && terraform apply -input=false -auto-approve`
+4. Workspaces: org `victron-venus`, name `portainer-<slug>`, **execution-mode = local** (NAS unreachable from TFC remote agents).
+
+#### Required env (never commit / never log)
+
+| Variable | Purpose |
+|----------|---------|
+| `TF_TOKEN_app_terraform_io` or `TFE_TOKEN` | HCP Terraform API token (remote state) |
+| `TF_VAR_portainer_api_key` | Portainer API key |
+| `TF_VAR_portainer_url` / `PORTAINER_URL` | Default LAN `http://192.0.2.10:9000` (from container use host LAN IP, not `127.0.0.1`) |
+| `TF_DEPLOY_ROOT` | Checkout of `deployment-infrastructure` (default `/volume1/docker/deployment-infrastructure`) |
+| `TF_DEPLOY_HOST` | Optional SSH target that runs Terraform (recommended until terraform is installed on the NAS / mounted into the image) |
+
+Recommended NAS layout: sync `deployment-infrastructure` to `/volume1/docker/deployment-infrastructure`, install a terraform binary on the NAS (or mount one), set `TF_DEPLOY_HOST` empty and mount root + credentials into the webhook container — **or** keep apply on the Mac via `TF_DEPLOY_HOST` with passwordless SSH from the container.
 
 ### k3s redeploy (end-to-end)
 
@@ -46,6 +67,8 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 4. Pods roll in namespaces `energy-rag` / `observability`.
 
 Env knobs (see `compose/.env.example`): `K3S_HOST`, `ENERGY_RAG_REMOTE_DIR`, `OBSERVABILITY_REMOTE_DIR`, `GITLAB_WEBHOOK_TOKEN`.
+
+**Note:** Synology `inverter-monitoring` (grafana/loki/telegraf/promtail/influxdb) is **not** on k3s. Only lean observability (prometheus/tempo/grafana) and energy-rag were moved to example-worker; the NAS still runs the full monitoring compose as orphans.
 
 ## GitLab webhook setup
 
@@ -64,10 +87,12 @@ Env knobs (see `compose/.env.example`): `K3S_HOST`, `ENERGY_RAG_REMOTE_DIR`, `OB
 4. Stop legacy: `docker stop deploy-webhook`
 5. `terraform apply` in `deployment-infrastructure/deployments/github-deploy-webhook`
 6. Point GitHub webhooks at `/webhook`; GitLab at `/webhook/gitlab`
+7. For TF redeploys: sync `deployment-infrastructure` onto the NAS (or set `TF_DEPLOY_HOST`) and inject `TF_TOKEN_app_terraform_io` + `TF_VAR_portainer_api_key`
 
 ## Security
 
 - GitHub auth = `X-Hub-Signature-256` (`WEBHOOK_SECRET`)
 - GitLab auth = `X-Gitlab-Token` (`GITLAB_WEBHOOK_TOKEN`)
-- Tag names validated against a strict character set before remote shell use
+- Tag / stack slug names validated against a strict character set before remote shell use
 - No Cloudflare Access JWT on the webhook hostname (GitHub/GitLab cannot send Access headers)
+- Never print Terraform / Portainer tokens

@@ -581,6 +581,8 @@ def webhook():
         return handle_github_release(request.json or {})
     if event == "push":
         return handle_github_push(request.json or {})
+    if event == "workflow_run":
+        return handle_github_workflow_run(request.json or {})
 
     logger.info("Ignoring GitHub event: %s", event)
     return jsonify({"status": "ignored", "event": event})
@@ -638,6 +640,105 @@ def route_k3s_or_ignore(repo: str, tag: str = "latest"):
     status = "deployed" if success else "failed"
     code = 200 if success else 500
     return jsonify({"status": status, "target": target, "tag": tag, "message": msg}), code
+
+
+
+def _push_paths(payload: dict) -> list:
+    """All file paths touched in a GitHub push payload."""
+    paths = []
+    for commit in payload.get("commits") or []:
+        for key in ("added", "modified", "removed"):
+            paths.extend(commit.get(key) or [])
+    return paths
+
+
+def push_awaits_ci(payload: dict) -> bool:
+    """True when this push will run inverter-monitoring CI (not paths-ignore only).
+
+    Mirrors .github/workflows/ci.yml paths-ignore: **.md, docs/**, **.json,
+    **.yaml, **.yml — those alone do not start CI, so we deploy on push.
+    Anything else awaits workflow_run completion.
+    """
+    for path in _push_paths(payload):
+        if path.startswith("docs/"):
+            continue
+        if path.endswith((".md", ".json", ".yaml", ".yml")):
+            continue
+        return True
+    return False
+
+
+def deploy_inverter_monitoring_portainer() -> tuple:
+    """Sync bind-mounted configs then terraform apply Portainer stack."""
+    ok, msg = sync_inverter_monitoring_configs()
+    if not ok:
+        return False, f"sync failed: {msg}"
+    success, tf_msg = redeploy_portainer_stack("inverter-monitoring")
+    if not success:
+        return False, tf_msg
+    return True, f"{msg}; {tf_msg}"
+
+
+def handle_github_workflow_run(payload: dict):
+    """Deploy after CI succeeds (Portainer path for inverter-monitoring)."""
+    action = payload.get("action", "")
+    run = payload.get("workflow_run") or {}
+    conclusion = run.get("conclusion") or ""
+    branch = run.get("head_branch") or ""
+    workflow_name = run.get("name") or ""
+    repo = (payload.get("repository") or {}).get("name", "")
+
+    logger.info(
+        "workflow_run action=%s workflow=%s conclusion=%s branch=%s repo=%s",
+        sanitize_for_logging(action),
+        sanitize_for_logging(workflow_name),
+        sanitize_for_logging(conclusion),
+        sanitize_for_logging(branch),
+        sanitize_for_logging(repo),
+    )
+
+    if action != "completed" or conclusion != "success":
+        return jsonify(
+            {
+                "status": "ignored",
+                "reason": "not a successful completion",
+                "action": action,
+                "conclusion": conclusion,
+            }
+        )
+
+    if branch not in ALLOWED_BRANCHES:
+        return jsonify({"status": "ignored", "branch": branch})
+
+    if workflow_name not in ("CI", "ci"):
+        return jsonify({"status": "ignored", "workflow": workflow_name})
+
+    if repo == "inverter-monitoring":
+        ok, msg = deploy_inverter_monitoring_portainer()
+        code = 200 if ok else 500
+        return jsonify(
+            {
+                "status": "deployed" if ok else "failed",
+                "stack": "inverter-monitoring",
+                "message": msg,
+                "via": "workflow_run+sync+terraform",
+            }
+        ), code
+
+    if repo in PORTAINER_STACK_TARGETS:
+        slug = PORTAINER_STACK_TARGETS[repo]
+        success, msg = redeploy_portainer_stack(slug)
+        code = 200 if success else 500
+        return jsonify(
+            {
+                "status": "deployed" if success else "failed",
+                "stack": slug,
+                "message": msg,
+                "via": "workflow_run+terraform",
+            }
+        ), code
+
+    return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
 
 
 def handle_github_release(payload: dict):
@@ -734,26 +835,32 @@ def handle_github_push(payload: dict):
     if repo == "inverter-monitoring":
         commits = payload.get("commits", [])
         pusher = payload.get("pusher", {}).get("name", "unknown")
+        if push_awaits_ci(payload):
+            logger.info(
+                "Push to inverter-monitoring by %s (%s commits) — awaiting CI "
+                "workflow_run before Portainer deploy",
+                sanitize_for_logging(pusher),
+                len(commits),
+            )
+            return jsonify(
+                {
+                    "status": "ignored",
+                    "reason": "awaiting CI workflow_run",
+                    "stack": "inverter-monitoring",
+                }
+            )
         logger.info(
-            "Received push to %s by %s (%s commits) — sync configs then "
-            "Portainer TF redeploy",
-            sanitize_for_logging(branch),
+            "Config-only push to inverter-monitoring by %s — sync + Portainer TF",
             sanitize_for_logging(pusher),
-            len(commits),
         )
-        ok, msg = sync_inverter_monitoring_configs()
-        if not ok:
-            return jsonify({"status": "failed", "step": "sync", "message": msg}), 500
-        success, tf_msg = redeploy_portainer_stack("inverter-monitoring")
-        status = "deployed" if success else "failed"
-        code = 200 if success else 500
+        ok, msg = deploy_inverter_monitoring_portainer()
+        code = 200 if ok else 500
         return jsonify(
             {
-                "status": status,
+                "status": "deployed" if ok else "failed",
                 "stack": "inverter-monitoring",
-                "sync": msg,
-                "message": tf_msg,
-                "via": "sync+terraform",
+                "message": msg,
+                "via": "push-config+sync+terraform",
             }
         ), code
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-GitHub Webhook Listener for Auto-Deploy
+Deploy webhook listener (GitHub + GitLab) for Victron home lab.
 
 Handles:
-- push events: update telegraf/promtail configs
-- release events: update inverter-control and inverter-dashboard
+- GitHub HMAC (X-Hub-Signature-256 / WEBHOOK_SECRET)
+- GitLab token (X-Gitlab-Token / GITLAB_WEBHOOK_TOKEN)
+- push/tag events routed by project name to Cerbo/Synology or k3s (h7)
 
 Run with: python server.py
-Or as Docker container alongside other services.
 """
 
 import base64
@@ -26,78 +26,86 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
+GITLAB_WEBHOOK_TOKEN = os.environ.get("GITLAB_WEBHOOK_TOKEN", "")
 DEPLOY_SCRIPT = os.environ.get("DEPLOY_SCRIPT", "/app/deploy-local.sh")
 ALLOWED_BRANCHES = ["main", "master"]
 
-# SSH config for Cerbo (mounted from host or configured in container)
 CERBO_HOST = os.environ.get("CERBO_HOST", "Cerbo")
+K3S_HOST = os.environ.get("K3S_HOST", "h7")
 
-# Git tags are restricted to this pattern before they are ever interpolated
-# into a remote shell command (see update_inverter_control) to prevent
-# command injection via a crafted release tag name.
+# Remote paths on K3S_HOST (clone or sync these on the node, or use kubectl set image).
+ENERGY_RAG_REMOTE_DIR = os.environ.get(
+    "ENERGY_RAG_REMOTE_DIR", "/home/vmedvedev/deploy/energy-data-rag-pipeline"
+)
+OBSERVABILITY_REMOTE_DIR = os.environ.get(
+    "OBSERVABILITY_REMOTE_DIR", "/home/vmedvedev/deploy/mqtt-observability-opentelemetry"
+)
+
 TAG_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
+# Map GitHub/GitLab project names → k3s deploy targets
+K3S_TARGETS = {
+    "energy-data-rag-pipeline": "energy-rag",
+    "energy-rag": "energy-rag",
+    "mqtt-observability-opentelemetry": "observability",
+    "observability": "observability",
+}
 
-def verify_signature(payload: bytes, signature: str) -> bool:
-    """Verify GitHub webhook signature"""
+
+def verify_github_signature(payload: bytes, signature: str) -> bool:
+    """Verify GitHub webhook HMAC signature."""
     if not WEBHOOK_SECRET:
-        logger.warning("WEBHOOK_SECRET not set, skipping verification")
+        logger.warning("WEBHOOK_SECRET not set, skipping GitHub verification")
         return True
 
     if not signature:
         return False
 
     expected = "sha256=" + hmac.new(WEBHOOK_SECRET.encode(), payload, hashlib.sha256).hexdigest()
-
     return hmac.compare_digest(expected, signature)
 
 
+def verify_gitlab_token(token: str) -> bool:
+    """Verify GitLab X-Gitlab-Token against GITLAB_WEBHOOK_TOKEN."""
+    if not GITLAB_WEBHOOK_TOKEN:
+        logger.warning("GITLAB_WEBHOOK_TOKEN not set, skipping GitLab verification")
+        return True
+    if not token:
+        return False
+    return hmac.compare_digest(token, GITLAB_WEBHOOK_TOKEN)
+
+
 def run_command(cmd: list, timeout: int = 300) -> tuple:
-    """Run command and return (success, output)"""
+    """Run command and return (success, output)."""
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
         return result.returncode == 0, result.stdout + result.stderr
     except subprocess.TimeoutExpired:
         return False, "Command timed out"
-    except Exception as e:  # noqa: BLE001 - boundary: report any deploy failure to caller
+    except Exception as e:  # noqa: BLE001
         logger.warning("Deploy command failed: %s", e)
         return False, str(e)
 
 
+def sanitize_for_logging(value: str) -> str:
+    """Sanitize user input for logging."""
+    if not value:
+        return "<empty>"
+    if all(c.isalnum() or c in "-_" for c in value):
+        return value[:50]
+    return base64.b64encode(value.encode("utf-8")).decode("ascii")[:50]
+
+
 def update_inverter_control(tag: str) -> tuple:
-    """Update inverter-control on Cerbo via SSH.
-
-    Downloads the release tarball for `tag` and runs the repo's own
-    self-update script (update.sh) on the device. All layout knowledge -
-    runtime files, daemontools services, /service symlinks, device-local
-    config preservation, restart order - lives in that script, so this
-    webhook does not hardcode any file paths and adding files or services
-    in inverter-control requires no change here.
-
-    `tag` is otherwise attacker-controlled (comes from the GitHub release
-    payload) and is interpolated into a command run by a remote shell, so it
-    is validated against TAG_PATTERN above (restricted to a safe character
-    set) and wrapped in single quotes before being embedded here. Note:
-    shlex.quote() is not usable since `tag` is embedded inside a string that
-    is already single-quoted for the remote shell.
-    """
-    # fullmatch() (not just match()) makes the whole-string validation
-    # explicit: no character outside [A-Za-z0-9._-] may pass, so the tag
-    # cannot break out of the single quotes in the remote shell command.
+    """Update inverter-control on Cerbo via SSH."""
     if not TAG_PATTERN.fullmatch(tag):
         logger.warning("Rejected release tag with invalid format")
         return False, "Failed: invalid tag format"
 
-    # The `version` file in the package carries no "v" prefix (e.g. 1.18.13),
-    # while GitHub tag_name does (v1.18.13). Normalize for the check below.
     version_expected = tag.removeprefix("v")
-
-    logger.info(f"Updating inverter-control to {sanitize_for_logging(tag)}")
+    logger.info("Updating inverter-control to %s", sanitize_for_logging(tag))
 
     commands = [
-        # Download the release tarball and let update.sh install it.
-        # `set -e` + `curl -f` abort on any failure (a 404 must not be
-        # treated as success - curl -sL would return exit 0 on HTTP 404).
         (
             "set -e; "
             "DEPLOY=/data/.inverter-control-deploy; "
@@ -107,8 +115,6 @@ def update_inverter_control(tag: str) -> tuple:
             'sh "$DEPLOY/update.sh"; '
             'rm -rf "$DEPLOY"'
         ),
-        # Verify the installed version matches the release before reporting
-        # success, so a stale/partial install is treated as a failure.
         f'[ "$(cat /data/inverter-control/version 2>/dev/null)" = "{version_expected}" ]',
     ]
 
@@ -116,20 +122,14 @@ def update_inverter_control(tag: str) -> tuple:
         success, output = run_command(["ssh", CERBO_HOST, cmd])
         if not success:
             logger.warning("Control update failed: %s", sanitize_for_logging(output))
-            # Do not echo remote command output back to the caller
-            # (stack-trace-exposure): details are logged above.
             return False, "Failed: see server logs"
 
     return True, f"Updated to {tag}"
 
 
 def update_inverter_dashboard(tag: str) -> tuple:
-    """Trigger inverter-dashboard self-update"""
+    """Trigger inverter-dashboard self-update."""
     logger.info("Triggering inverter-dashboard update to %s", sanitize_for_logging(tag))
-
-    # inverter-dashboard has self-update mechanism
-    # We just need to send MQTT command or wait for it to auto-update
-    # For now, restart the container to trigger update on startup
     success, output = run_command(
         [
             "curl",
@@ -142,29 +142,80 @@ def update_inverter_dashboard(tag: str) -> tuple:
         ],
         timeout=60,
     )
-
     if success:
         return True, f"Restarted dashboard container to update to {tag}"
     logger.warning("Dashboard update failed: %s", sanitize_for_logging(output))
     return False, "Failed: see server logs"
 
 
+def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
+    """SSH to K3S_HOST and redeploy energy-rag or observability.
+
+    Prefers remote deploy.sh when the checkout exists; falls back to
+    kubectl set image / rollout restart.
+    """
+    if not TAG_PATTERN.fullmatch(tag):
+        return False, "Failed: invalid tag format"
+
+    logger.info(
+        "k3s redeploy target=%s tag=%s host=%s",
+        sanitize_for_logging(target),
+        sanitize_for_logging(tag),
+        sanitize_for_logging(K3S_HOST),
+    )
+
+    if target == "energy-rag":
+        remote = (
+            "set -e; "
+            f'TAG={tag!r}; '
+            f'DIR={ENERGY_RAG_REMOTE_DIR!r}; '
+            'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
+            '  export TAG KUBECTL="sudo k3s kubectl"; '
+            '  "$DIR/deploy/k3s/deploy.sh"; '
+            "else "
+            '  sudo k3s kubectl -n energy-rag set image deployment/api '
+            f'api=ghcr.io/4alvit/energy-data-rag-pipeline:{tag}; '
+            '  sudo k3s kubectl -n energy-rag set image deployment/mcp '
+            f'mcp=ghcr.io/4alvit/energy-data-rag-pipeline:{tag}; '
+            '  sudo k3s kubectl -n energy-rag set image deployment/fcc '
+            f'fcc=ghcr.io/4alvit/free-claude-code:{tag}; '
+            "  sudo k3s kubectl -n energy-rag rollout restart "
+            "deployment/api deployment/mcp deployment/fcc; "
+            "fi"
+        )
+    elif target == "observability":
+        remote = (
+            "set -e; "
+            f'DIR={OBSERVABILITY_REMOTE_DIR!r}; '
+            'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
+            '  export KUBECTL="sudo k3s kubectl"; '
+            '  "$DIR/deploy/k3s/deploy.sh"; '
+            "else "
+            "  sudo k3s kubectl -n observability rollout restart "
+            "deployment/prometheus deployment/tempo deployment/grafana; "
+            "fi"
+        )
+    else:
+        return False, f"Unknown k3s target: {target}"
+
+    success, output = run_command(["ssh", K3S_HOST, remote], timeout=600)
+    if not success:
+        logger.warning("k3s redeploy failed: %s", sanitize_for_logging(output))
+        return False, "Failed: see server logs"
+    return True, f"Redeployed {target} (tag={tag})"
+
+
 def run_deploy_script():
-    """Execute the deploy script and handle results"""
+    """Execute the Synology deploy script and handle results."""
     try:
         result = subprocess.run(
             [DEPLOY_SCRIPT], capture_output=True, text=True, timeout=300, check=False
         )
-
         if result.returncode == 0:
             logger.info("Deploy successful")
             return jsonify({"status": "deployed"})
-
         logger.exception("Deploy failed: %s", sanitize_for_logging(result.stderr))
-        # Do not echo raw stderr back to the caller (stack-trace-exposure):
-        # the details are logged above, the response stays generic.
         return jsonify({"status": "failed", "error": "deploy failed"}), 500
-
     except subprocess.TimeoutExpired:
         logger.exception("Deploy timed out")
         return jsonify({"status": "timeout"}), 500
@@ -172,73 +223,115 @@ def run_deploy_script():
 
 @app.route("/health", methods=["GET"])
 def health():
-    """Health check endpoint"""
+    """Health check endpoint."""
     return jsonify({"status": "ok"})
 
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
-    """GitHub webhook endpoint"""
-    # Verify signature
+    """GitHub webhook endpoint (HMAC)."""
     signature = request.headers.get("X-Hub-Signature-256", "")
-    if not verify_signature(request.data, signature):
-        logger.warning("Invalid webhook signature")
+    if not verify_github_signature(request.data, signature):
+        logger.warning("Invalid GitHub webhook signature")
         return jsonify({"error": "Invalid signature"}), 401
 
-    # Parse event
     raw_event = request.headers.get("X-GitHub-Event", "")
     event = sanitize_for_logging(raw_event)
-    logger.info("Received %s event", event)
+    logger.info("Received GitHub %s event", event)
 
     if event == "release":
-        return handle_release_event(request.json)
-
+        return handle_github_release(request.json or {})
     if event == "push":
-        return handle_push_event(request.json)
+        return handle_github_push(request.json or {})
 
-    logger.info("Ignoring event: %s", event)
+    logger.info("Ignoring GitHub event: %s", event)
     return jsonify({"status": "ignored", "event": event})
 
 
-def sanitize_for_logging(value: str) -> str:
-    """Sanitize user input for logging - prevents injection, preserves data.
+@app.route("/webhook/gitlab", methods=["POST"])
+def webhook_gitlab():
+    """GitLab webhook endpoint (X-Gitlab-Token)."""
+    token = request.headers.get("X-Gitlab-Token", "")
+    if not verify_gitlab_token(token):
+        logger.warning("Invalid GitLab webhook token")
+        return jsonify({"error": "Invalid token"}), 401
 
-    Allows alphanumeric, dash, underscore. Encodes other chars via base64.
-    Truncates to 50 chars to prevent log flooding.
-    """
-    if not value:
-        return "<empty>"
-    if all(c.isalnum() or c in "-_" for c in value):
-        return value[:50]
-    return base64.b64encode(value.encode("utf-8")).decode("ascii")[:50]
+    payload = request.json or {}
+    event = sanitize_for_logging(request.headers.get("X-Gitlab-Event", payload.get("object_kind", "")))
+    logger.info("Received GitLab %s event", event)
+
+    project = (
+        payload.get("project", {}).get("path_with_namespace", "")
+        or payload.get("project", {}).get("name", "")
+        or ""
+    )
+    # Use short name (last path component)
+    repo = project.rsplit("/", 1)[-1] if project else ""
+    repo_key = sanitize_for_logging(repo)
+
+    if event in ("Push Hook", "push") or payload.get("object_kind") == "push":
+        ref = payload.get("ref", "")
+        branch = ref.replace("refs/heads/", "")
+        if branch and branch not in ALLOWED_BRANCHES:
+            # GitLab tag push uses refs/tags/
+            if ref.startswith("refs/tags/"):
+                tag = ref.replace("refs/tags/", "")
+                return route_k3s_or_ignore(repo, tag=tag)
+            logger.info("Ignoring GitLab push to branch: %s", sanitize_for_logging(branch))
+            return jsonify({"status": "ignored", "branch": branch})
+        return route_k3s_or_ignore(repo, tag="latest")
+
+    if event in ("Tag Push Hook", "tag_push") or payload.get("object_kind") == "tag_push":
+        ref = payload.get("ref", "")
+        tag = ref.replace("refs/tags/", "") if ref.startswith("refs/tags/") else ""
+        return route_k3s_or_ignore(repo, tag=tag or "latest")
+
+    logger.info("Ignoring GitLab event: %s repo=%s", event, repo_key)
+    return jsonify({"status": "ignored", "event": event, "repo": repo_key})
 
 
-def handle_release_event(payload: dict):
-    """Handle GitHub release event"""
+def route_k3s_or_ignore(repo: str, tag: str = "latest"):
+    """Route by project name to k3s targets."""
+    target = K3S_TARGETS.get(repo)
+    if not target:
+        logger.info("No k3s target for repo=%s", sanitize_for_logging(repo))
+        return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
+    success, msg = redeploy_k3s(target, tag=tag or "latest")
+    status = "deployed" if success else "failed"
+    code = 200 if success else 500
+    return jsonify({"status": status, "target": target, "tag": tag, "message": msg}), code
+
+
+def handle_github_release(payload: dict):
+    """Handle GitHub release event."""
     action = payload.get("action", "")
     if action != "published":
-        logger.info(f"Ignoring release action: {sanitize_for_logging(action)}")
+        logger.info("Ignoring release action: %s", sanitize_for_logging(action))
         return jsonify({"status": "ignored", "action": action})
 
     release = payload.get("release", {})
     tag = release.get("tag_name", "")
-
     if not tag:
         return jsonify({"status": "ignored", "reason": "no tag"})
 
     repo = payload.get("repository", {}).get("name", "")
-    logger.info(f"Processing release {sanitize_for_logging(tag)} for {sanitize_for_logging(repo)}")
+    logger.info(
+        "Processing release %s for %s",
+        sanitize_for_logging(tag),
+        sanitize_for_logging(repo),
+    )
 
     results = {}
 
     if repo == "inverter-control":
         success, msg = update_inverter_control(tag)
         results["inverter-control"] = {"success": success, "message": msg}
-
     elif repo == "inverter-dashboard":
         success, msg = update_inverter_dashboard(tag)
         results["inverter-dashboard"] = {"success": success, "message": msg}
-
+    elif repo in K3S_TARGETS:
+        success, msg = redeploy_k3s(K3S_TARGETS[repo], tag=tag)
+        results[K3S_TARGETS[repo]] = {"success": success, "message": msg}
     else:
         return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
 
@@ -246,33 +339,43 @@ def handle_release_event(payload: dict):
     return jsonify({"status": status, "tag": tag, "results": results})
 
 
-def handle_push_event(payload: dict):
-    """Handle GitHub push event"""
+def handle_github_push(payload: dict):
+    """Handle GitHub push event."""
     ref = payload.get("ref", "")
     branch = ref.replace("refs/heads/", "")
-
-    if branch not in ALLOWED_BRANCHES:
-        logger.info(f"Ignoring push to branch: {sanitize_for_logging(branch)}")
-        return jsonify({"status": "ignored", "branch": branch})
-
     repo = payload.get("repository", {}).get("name", "")
 
-    if repo != "inverter-monitoring":
-        logger.info(f"Ignoring push to repo: {sanitize_for_logging(repo)}")
-        return jsonify({"status": "ignored", "repo": repo})
+    # Tag pushes on GitHub also arrive as push with refs/tags/
+    if ref.startswith("refs/tags/"):
+        tag = ref.replace("refs/tags/", "")
+        if repo in K3S_TARGETS:
+            return route_k3s_or_ignore(repo, tag=tag)
+        return jsonify({"status": "ignored", "reason": "tag push for unknown repo"})
 
-    commits = payload.get("commits", [])
-    pusher = payload.get("pusher", {}).get("name", "unknown")
+    if branch not in ALLOWED_BRANCHES:
+        logger.info("Ignoring push to branch: %s", sanitize_for_logging(branch))
+        return jsonify({"status": "ignored", "branch": branch})
 
-    logger.info(
-        f"Received push to {sanitize_for_logging(branch)} by {sanitize_for_logging(pusher)} ({len(commits)} commits)"
-    )
+    if repo == "inverter-monitoring":
+        commits = payload.get("commits", [])
+        pusher = payload.get("pusher", {}).get("name", "unknown")
+        logger.info(
+            "Received push to %s by %s (%s commits)",
+            sanitize_for_logging(branch),
+            sanitize_for_logging(pusher),
+            len(commits),
+        )
+        return run_deploy_script()
 
-    return run_deploy_script()
+    if repo in K3S_TARGETS:
+        return route_k3s_or_ignore(repo, tag="latest")
+
+    logger.info("Ignoring push to repo: %s", sanitize_for_logging(repo))
+    return jsonify({"status": "ignored", "repo": repo})
 
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "9000"))
     host = os.environ.get("HOST", "127.0.0.1")
-    logger.info(f"Starting webhook server on {host}:{port}")
+    logger.info("Starting webhook server on %s:%s", host, port)
     app.run(host=host, port=port)

@@ -32,7 +32,9 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 | `push` (main) | `inverter-monitoring` | **Sync configs** into `/volume1/docker/inverter-monitoring` then **`redeploy_portainer_stack('inverter-monitoring')`** (TF apply). `deploy-local.sh` is emergency fallback only |
 | `release` | `inverter-control` | SSH Cerbo → `update.sh` |
 | `push` (main) | `terraform-portainer-synology` | Per-stack **`terraform apply`** for each touched `deployments/<slug>/` (git pull on `TF_DEPLOY_HOST` first) |
-| `release` / `push` | `inverter-dashboard` | **`redeploy_portainer_stack`** → Terraform apply on `deployments/inverter-dashboard` |
+| `release` / `push` / tag | `inverter-dashboard` | Pin `alvit/inverter-dashboard:<tag>` in compose on `TF_DEPLOY_HOST`, then Terraform apply |
+| `release` / tag | `ottplay-foss` | Pin `alvit/ottplay-foss:<semver>` (strips leading `v`) + Terraform apply (`pull_image=true`) |
+| `release` / tag | `solar-forecast-langgraph` | Pin local `solar-forecast-solar-forecast:<tag>` + Terraform apply (**build image on NAS first** — no registry publish) |
 | `push` / `release` / tag | `energy-data-rag-pipeline` | SSH `K3S_HOST` (default `h7`) → energy-rag redeploy |
 | `push` / tag | `mqtt-observability-opentelemetry` | SSH `h7` → observability redeploy |
 | GitLab push/tag | same project names | same k3s targets via `/webhook/gitlab` |

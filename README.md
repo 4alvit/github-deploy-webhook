@@ -29,7 +29,7 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 
 | Event | Repo / project | Action |
 |-------|----------------|--------|
-| `push` (main) | `inverter-monitoring` | **Legacy** `deploy-local.sh` (config sync + docker.sock restart). Portainer/TF cutover **paused** pending (A) Portainer on Synology vs (B) migrate to k3s |
+| `push` (main) | `inverter-monitoring` | **Sync configs** into `/volume1/docker/inverter-monitoring` then **`redeploy_portainer_stack('inverter-monitoring')`** (TF apply). `deploy-local.sh` is emergency fallback only |
 | `release` | `inverter-control` | SSH Cerbo → `update.sh` |
 | `release` / `push` | `inverter-dashboard` | **`redeploy_portainer_stack`** → Terraform apply on `deployments/inverter-dashboard` |
 | `push` / `release` / tag | `energy-data-rag-pipeline` | SSH `K3S_HOST` (default `h7`) → energy-rag redeploy |
@@ -68,7 +68,7 @@ Recommended NAS layout: sync `terraform-portainer-synology` to `/volume1/docker/
 
 Env knobs (see `compose/.env.example`): `K3S_HOST`, `ENERGY_RAG_REMOTE_DIR`, `OBSERVABILITY_REMOTE_DIR`, `GITLAB_WEBHOOK_TOKEN`.
 
-**Note:** Synology `inverter-monitoring` (grafana/loki/telegraf/promtail/influxdb) is **not** on k3s. Only lean observability (prometheus/tempo/grafana) and energy-rag were moved to h7; the NAS still runs the full monitoring compose as orphans.
+**Note:** Synology `inverter-monitoring` (grafana/loki/telegraf/promtail/influxdb) stays on Synology Portainer+TF (not k3s). Lean observability (prometheus/tempo/grafana) and energy-rag live on h7.
 
 ## GitLab webhook setup
 

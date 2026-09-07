@@ -57,8 +57,7 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # GitHub/GitLab repo name → Portainer stack slug (Terraform deployments/<slug>)
 PORTAINER_STACK_TARGETS = {
     "inverter-dashboard": "inverter-dashboard",
-    # inverter-monitoring: Portainer cutover paused — keep deploy-local.sh until
-    # user chooses (A) Portainer on Synology vs (B) migrate to k3s.
+    "inverter-monitoring": "inverter-monitoring",
 }
 
 # Map GitHub/GitLab project names → k3s deploy targets
@@ -149,13 +148,15 @@ def _terraform_apply_cmd(stack_slug: str) -> str:
     """Shell snippet: init+apply one stack under TF_DEPLOY_ROOT/deployments/<slug>."""
     root = TF_DEPLOY_ROOT.rstrip("/")
     # Quote paths for remote shell; slug already validated.
+    # Non-interactive SSH on macOS often lacks Homebrew in PATH.
+    path_prefix = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
     return (
         "set -euo pipefail; "
+        f"export PATH={path_prefix}:$PATH; "
         f"cd {root!r}/deployments/{stack_slug} && "
         "terraform init -input=false && "
         "terraform apply -input=false -auto-approve"
     )
-
 
 def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
     """Redeploy a Portainer-managed stack via Terraform apply (local exec + HCP state).
@@ -285,12 +286,88 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
     return True, f"Redeployed {target} (tag={tag})"
 
 
-def run_deploy_script():
-    """DEPRECATED path for inverter-monitoring (docker.sock restarts).
 
-    Kept until inverter-monitoring is either (A) adopted as a Portainer stack
-    on Synology or (B) migrated to k3s. Do not use for new Synology stacks —
-    use redeploy_portainer_stack() instead.
+def sync_inverter_monitoring_configs() -> tuple:
+    """Pull telegraf/promtail/grafana dashboards into /deploy (NAS bind mount).
+
+    Configs are bind-mounted from /volume1/docker/inverter-monitoring; Terraform
+    only refreshes the Portainer stack definition. Sync files first, then
+    redeploy_portainer_stack("inverter-monitoring").
+    """
+    deploy_dir = os.environ.get("INVERTER_MONITORING_DEPLOY_DIR", "/deploy")
+    github_raw = os.environ.get(
+        "INVERTER_MONITORING_GITHUB_RAW",
+        "https://raw.githubusercontent.com/victron-venus/inverter-monitoring/main",
+    )
+    api_dashboards = (
+        "https://api.github.com/repos/victron-venus/inverter-monitoring/"
+        "contents/grafana/dashboards"
+    )
+
+    try:
+        os.makedirs(deploy_dir, exist_ok=True)
+        for name in ("telegraf.conf", "promtail.yml"):
+            dest = os.path.join(deploy_dir, name)
+            tmp = dest + ".new"
+            success, output = run_command(
+                [
+                    "curl", "-sSL", "--proto", "=https", "--tlsv1.2",
+                    f"{github_raw}/{name}", "-o", tmp,
+                ],
+                timeout=120,
+            )
+            if not success:
+                logger.warning("Config download failed for %s: %s", name, sanitize_for_logging(output))
+                return False, f"Failed downloading {name}"
+            os.replace(tmp, dest)
+
+        dash_dir = os.path.join(deploy_dir, "grafana", "dashboards")
+        os.makedirs(dash_dir, exist_ok=True)
+        success, listing = run_command(
+            ["curl", "-sSL", "--proto", "=https", "--tlsv1.2", api_dashboards],
+            timeout=120,
+        )
+        if not success:
+            logger.warning("Dashboard listing failed: %s", sanitize_for_logging(listing))
+            return False, "Failed listing dashboards"
+
+        import json as _json
+
+        try:
+            entries = _json.loads(listing)
+        except Exception:  # noqa: BLE001
+            return False, "Failed parsing dashboard listing"
+
+        for entry in entries if isinstance(entries, list) else []:
+            name = entry.get("name") or ""
+            if not name.endswith(".json"):
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", name):
+                continue
+            dest = os.path.join(dash_dir, name)
+            success, output = run_command(
+                [
+                    "curl", "-sSL", "--proto", "=https", "--tlsv1.2",
+                    f"{github_raw}/grafana/dashboards/{name}", "-o", dest,
+                ],
+                timeout=120,
+            )
+            if not success:
+                logger.warning("Dashboard download failed for %s", sanitize_for_logging(name))
+                return False, f"Failed downloading dashboard {name}"
+
+        logger.info("Synced inverter-monitoring configs into %s", sanitize_for_logging(deploy_dir))
+        return True, "configs synced"
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Config sync failed: %s", e)
+        return False, "Failed: config sync error"
+
+
+def run_deploy_script():
+    """DEPRECATED fallback: docker.sock restarts for inverter-monitoring.
+
+    Primary path is sync_inverter_monitoring_configs() + redeploy_portainer_stack().
+    Kept only as emergency fallback if Portainer/TF is unavailable.
     """
     try:
         result = subprocess.run(
@@ -449,14 +526,27 @@ def handle_github_push(payload: dict):
         commits = payload.get("commits", [])
         pusher = payload.get("pusher", {}).get("name", "unknown")
         logger.info(
-            "Received push to %s by %s (%s commits) — legacy deploy-local "
-            "(Portainer cutover paused; awaiting A=Portainer vs B=k3s)",
+            "Received push to %s by %s (%s commits) — sync configs then "
+            "Portainer TF redeploy",
             sanitize_for_logging(branch),
             sanitize_for_logging(pusher),
             len(commits),
         )
-        # Still sync configs + restart via deploy-local.sh until decision.
-        return run_deploy_script()
+        ok, msg = sync_inverter_monitoring_configs()
+        if not ok:
+            return jsonify({"status": "failed", "step": "sync", "message": msg}), 500
+        success, tf_msg = redeploy_portainer_stack("inverter-monitoring")
+        status = "deployed" if success else "failed"
+        code = 200 if success else 500
+        return jsonify(
+            {
+                "status": status,
+                "stack": "inverter-monitoring",
+                "sync": msg,
+                "message": tf_msg,
+                "via": "sync+terraform",
+            }
+        ), code
 
     if repo in PORTAINER_STACK_TARGETS:
         slug = PORTAINER_STACK_TARGETS[repo]

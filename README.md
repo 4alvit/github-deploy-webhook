@@ -29,7 +29,7 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 
 | Event | Repo / project | Action |
 |-------|----------------|--------|
-| `push` (main) | `inverter-monitoring` | **Sync configs** into `/volume1/docker/inverter-monitoring` then **`redeploy_portainer_stack('inverter-monitoring')`** (TF apply). `deploy-local.sh` is emergency fallback only |
+| `workflow_run` (CI success) | `inverter-monitoring` | Sync configs + **Portainer TF** `deployments/inverter-monitoring` (push alone waits for CI unless config-only) |
 | `release` | `inverter-control` | SSH Cerbo → `update.sh` |
 | `push` (main) | `terraform-portainer-synology` | Per-stack **`terraform apply`** for each touched `deployments/<slug>/` (git pull on `TF_DEPLOY_HOST` first) |
 | `release` / `push` / tag | `inverter-dashboard` | Pin `alvit/inverter-dashboard:<tag>` in compose on `TF_DEPLOY_HOST`, then Terraform apply |

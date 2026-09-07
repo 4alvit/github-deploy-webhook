@@ -56,8 +56,14 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 # GitHub/GitLab repo name → Portainer stack slug (Terraform deployments/<slug>)
 PORTAINER_STACK_TARGETS = {
+    # Repo name → deployments/<slug>. Prefer terraform-portainer-synology pushes
+    # for compose-only stacks (frigate, hls-proxy, …).
     "inverter-dashboard": "inverter-dashboard",
     "inverter-monitoring": "inverter-monitoring",
+    "inverter-gateway": "inverter-gateway",
+    "venus-alert-bridge": "venus-alert-bridge",
+    "solar-forecast-langgraph": "solar-forecast",
+    "ottplay-foss": "ottplay-foss",
 }
 
 # Map GitHub/GitLab project names → k3s deploy targets
@@ -144,19 +150,52 @@ def update_inverter_control(tag: str) -> tuple:
     return True, f"Updated to {tag}"
 
 
+def _tf_path_export() -> str:
+    """Non-interactive SSH on macOS often lacks Homebrew in PATH."""
+    return "export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+
+
+def _terraform_pull_cmd() -> str:
+    """Fast-forward TF_DEPLOY_ROOT so apply sees the commit that triggered us."""
+    root = TF_DEPLOY_ROOT.rstrip("/")
+    return (
+        "set -euo pipefail; "
+        f"{_tf_path_export()}; "
+        f"cd {root!r} && git fetch origin && git pull --ff-only"
+    )
+
+
 def _terraform_apply_cmd(stack_slug: str) -> str:
     """Shell snippet: init+apply one stack under TF_DEPLOY_ROOT/deployments/<slug>."""
     root = TF_DEPLOY_ROOT.rstrip("/")
     # Quote paths for remote shell; slug already validated.
-    # Non-interactive SSH on macOS often lacks Homebrew in PATH.
-    path_prefix = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
     return (
         "set -euo pipefail; "
-        f"export PATH={path_prefix}:$PATH; "
+        f"{_tf_path_export()}; "
         f"cd {root!r}/deployments/{stack_slug} && "
         "terraform init -input=false && "
         "terraform apply -input=false -auto-approve"
     )
+
+
+def slugs_from_github_push(payload: dict) -> list:
+    """Unique deployments/<slug> touched in a push (skips _orphans)."""
+    found = []
+    seen = set()
+    path_re = re.compile(r"(?:^|/)deployments/([a-z0-9][a-z0-9_-]{0,63})/")
+    for commit in payload.get("commits") or []:
+        for key in ("added", "modified", "removed"):
+            for path in commit.get(key) or []:
+                match = path_re.search(path)
+                if not match:
+                    continue
+                slug = match.group(1)
+                if slug == "_orphans" or not SLUG_PATTERN.fullmatch(slug):
+                    continue
+                if slug not in seen:
+                    seen.add(slug)
+                    found.append(slug)
+    return found
 
 def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
     """Redeploy a Portainer-managed stack via Terraform apply (local exec + HCP state).
@@ -190,7 +229,9 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
                 return False, "Failed: invalid env name"
             env_exports.append(f"export {k}={v!r}")
 
-    remote = "; ".join(env_exports + [_terraform_apply_cmd(stack_slug)])
+    # Pull checkout first so apply matches the triggering commit, then apply.
+    pull_remote = "; ".join(env_exports + [_terraform_pull_cmd()])
+    apply_remote = "; ".join(env_exports + [_terraform_apply_cmd(stack_slug)])
     logger.info(
         "Portainer TF redeploy slug=%s host=%s root=%s",
         sanitize_for_logging(stack_slug),
@@ -198,10 +239,17 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
         sanitize_for_logging(TF_DEPLOY_ROOT),
     )
 
-    if TF_DEPLOY_HOST:
-        success, output = run_command(["ssh", TF_DEPLOY_HOST, remote], timeout=600)
-    else:
-        success, output = run_command(["bash", "-lc", remote], timeout=600)
+    def _run_remote(remote: str):
+        if TF_DEPLOY_HOST:
+            return run_command(["ssh", TF_DEPLOY_HOST, remote], timeout=600)
+        return run_command(["bash", "-lc", remote], timeout=600)
+
+    success, output = _run_remote(pull_remote)
+    if not success:
+        logger.warning("TF git pull failed: %s", sanitize_for_logging(output))
+        return False, "Failed: git pull on TF host (see server logs)"
+
+    success, output = _run_remote(apply_remote)
 
     if not success:
         logger.warning("TF redeploy failed: %s", sanitize_for_logging(output))
@@ -521,6 +569,22 @@ def handle_github_push(payload: dict):
     if branch not in ALLOWED_BRANCHES:
         logger.info("Ignoring push to branch: %s", sanitize_for_logging(branch))
         return jsonify({"status": "ignored", "branch": branch})
+
+    # Synology Portainer IaC: apply only the stack dirs touched in this push.
+    if repo == "terraform-portainer-synology":
+        slugs = slugs_from_github_push(payload)
+        if not slugs:
+            logger.info("terraform-portainer-synology push with no deployments/* changes")
+            return jsonify({"status": "ignored", "reason": "no deployments changes"})
+        results = {}
+        for slug in slugs:
+            ok, msg = redeploy_portainer_stack(slug)
+            results[slug] = {"success": ok, "message": msg}
+        status = "deployed" if all(r["success"] for r in results.values()) else "partial"
+        code = 200 if status == "deployed" else 500
+        return jsonify(
+            {"status": status, "stacks": results, "via": "terraform-per-stack"}
+        ), code
 
     if repo == "inverter-monitoring":
         commits = payload.get("commits", [])

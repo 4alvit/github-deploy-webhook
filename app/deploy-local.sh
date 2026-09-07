@@ -1,7 +1,11 @@
 #!/bin/bash
 #
-# Local deploy script called by webhook server
-# Downloads latest config files from GitHub and restarts services
+# DEPRECATED: legacy inverter-monitoring deploy path (curl configs + docker.sock restart).
+# Still used for GitHub push → inverter-monitoring until that stack is either:
+#   (A) adopted into Portainer + Terraform on Synology, or
+#   (B) migrated to k3s.
+# New Synology Portainer stacks must use redeploy_portainer_stack() / Terraform apply.
+# Do not add new callers.
 #
 
 set -e
@@ -43,4 +47,4 @@ curl -s --unix-socket /var/run/docker.sock -X POST http://localhost/containers/p
 echo ">>> Restarting grafana (picks up provisioning + datasource changes)..."
 curl -s --unix-socket /var/run/docker.sock -X POST http://localhost/containers/grafana/restart || true
 
-echo ">>> Deploy complete"
+echo ">>> Deploy complete (legacy path)"

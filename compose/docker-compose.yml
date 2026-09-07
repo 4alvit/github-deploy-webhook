@@ -1,9 +1,12 @@
 # Portainer stack on Synology — same host port as legacy inverter-monitoring webhook
+# Use docker0 (network_mode: bridge) so the container can reach LAN (Mac TF host, Cerbo, example-worker).
+# User-defined Portainer networks on this NAS block outbound LAN access.
 services:
   webhook:
     image: github-deploy-webhook:latest
     container_name: deploy-webhook
     restart: unless-stopped
+    network_mode: bridge
     ports:
       - "9001:9000"
     environment:
@@ -14,15 +17,13 @@ services:
       - K3S_HOST=${K3S_HOST:-example-worker}
       - ENERGY_RAG_REMOTE_DIR=${ENERGY_RAG_REMOTE_DIR:-/srv/projects/energy-data-rag-pipeline}
       - OBSERVABILITY_REMOTE_DIR=${OBSERVABILITY_REMOTE_DIR:-/srv/projects/mqtt-observability-opentelemetry}
-      - TF_DEPLOY_HOST=${TF_DEPLOY_HOST:-}
-      - TF_DEPLOY_ROOT=${TF_DEPLOY_ROOT:-/volume1/docker/deployment-infrastructure}
+      - TF_DEPLOY_HOST=${TF_DEPLOY_HOST:-tf-example-admin}
+      - TF_DEPLOY_ROOT=${TF_DEPLOY_ROOT:-/srv/projects/deployment-infrastructure}
       - PORTAINER_URL=${PORTAINER_URL:-http://192.0.2.10:9000}
       - TF_TOKEN_app_terraform_io=${TF_TOKEN_app_terraform_io:-}
       - TF_VAR_portainer_api_key=${TF_VAR_portainer_api_key:-}
+      - INVERTER_MONITORING_DEPLOY_DIR=/deploy
     volumes:
-      # telegraf/promtail/grafana targets still live under inverter-monitoring checkout (legacy path)
       - /volume1/docker/inverter-monitoring:/deploy:rw
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/github-deploy-webhook/ssh-root:/root/.ssh:ro
-      # After syncing deployment-infrastructure onto the NAS, uncomment:
-      # - /volume1/docker/deployment-infrastructure:/volume1/docker/deployment-infrastructure:ro

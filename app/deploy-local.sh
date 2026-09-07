@@ -1,17 +1,15 @@
 #!/bin/bash
 #
-# DEPRECATED: legacy inverter-monitoring deploy path (curl configs + docker.sock restart).
-# Still used for GitHub push → inverter-monitoring until that stack is either:
-#   (A) adopted into Portainer + Terraform on Synology, or
-#   (B) migrated to k3s.
-# New Synology Portainer stacks must use redeploy_portainer_stack() / Terraform apply.
+# DEPRECATED emergency fallback for inverter-monitoring (curl configs + docker.sock restart).
+# Primary path (server.py): sync_inverter_monitoring_configs() then
+# redeploy_portainer_stack("inverter-monitoring").
 # Do not add new callers.
 #
 
 set -e
 
-DEPLOY_DIR="/deploy"
-GITHUB_RAW="https://raw.githubusercontent.com/victron-venus/inverter-monitoring/main"
+DEPLOY_DIR="${INVERTER_MONITORING_DEPLOY_DIR:-/deploy}"
+GITHUB_RAW="${INVERTER_MONITORING_GITHUB_RAW:-https://raw.githubusercontent.com/victron-venus/inverter-monitoring/main}"
 
 cd "$DEPLOY_DIR"
 
@@ -47,4 +45,4 @@ curl -s --unix-socket /var/run/docker.sock -X POST http://localhost/containers/p
 echo ">>> Restarting grafana (picks up provisioning + datasource changes)..."
 curl -s --unix-socket /var/run/docker.sock -X POST http://localhost/containers/grafana/restart || true
 
-echo ">>> Deploy complete (legacy path)"
+echo ">>> Deploy complete (legacy fallback path)"

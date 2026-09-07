@@ -178,12 +178,19 @@ def _terraform_pull_cmd() -> str:
 
 
 def _terraform_apply_cmd(stack_slug: str) -> str:
-    """Shell snippet: init+apply one stack under TF_DEPLOY_ROOT/deployments/<slug>."""
+    """Shell snippet: init+apply one stack under TF_DEPLOY_ROOT/deployments/<slug>.
+
+    Optional secrets file on TF_DEPLOY_HOST (never in git):
+      ~/.config/victron-secrets/portainer-<slug>.env
+    with TF_VAR_* lines (e.g. TF_VAR_influx_token=...). Sourced if present.
+    """
     root = TF_DEPLOY_ROOT.rstrip("/")
     # Quote paths for remote shell; slug already validated.
+    secrets = f"$HOME/.config/victron-secrets/portainer-{stack_slug}.env"
     return (
         "set -euo pipefail; "
         f"{_tf_path_export()}; "
+        f'if [ -f {secrets} ]; then set -a; . {secrets}; set +a; fi; '
         f"cd {root!r}/deployments/{stack_slug} && "
         "terraform init -input=false && "
         "terraform apply -input=false -auto-approve"

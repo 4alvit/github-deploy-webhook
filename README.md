@@ -58,6 +58,21 @@ For stacks already managed under `deployment-infrastructure/deployments/<slug>`:
 | `TF_DEPLOY_ROOT` | Checkout of `deployment-infrastructure` (default `/volume1/docker/deployment-infrastructure`) |
 | `TF_DEPLOY_HOST` | Optional SSH target that runs Terraform (recommended until terraform is installed on the NAS / mounted into the image) |
 
+
+### Stack secrets on `TF_DEPLOY_HOST` (Mac)
+
+HCP workspace vars are **not** injected for `execution-mode = local`. Keep
+secrets **out of git** (even in the private `deployment-infrastructure` repo):
+
+```bash
+# on tf-example-admin
+~/.config/victron-secrets/portainer-<slug>.env   # chmod 600, TF_VAR_* lines
+```
+
+Example for inverter-monitoring: `portainer-inverter-monitoring.env` with
+`TF_VAR_influx_token`, `TF_VAR_grafana_admin_password`, etc. The webhook
+sources this file before `terraform apply` when present.
+
 Recommended NAS layout: sync `deployment-infrastructure` to `/volume1/docker/deployment-infrastructure`, install a terraform binary on the NAS (or mount one), set `TF_DEPLOY_HOST` empty and mount root + credentials into the webhook container — **or** keep apply on the Mac via `TF_DEPLOY_HOST` with passwordless SSH from the container.
 
 ### k3s redeploy (end-to-end)

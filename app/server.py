@@ -67,12 +67,12 @@ PORTAINER_STACK_TARGETS = {
 }
 
 # stack_slug → (image name without tag, strip leading v for registry semver tags)
-# ottplay: Docker Hub alvit/ottplay-foss (CI docker-publish semver strips v)
-# solar: local NAS image only (build-on-NAS); CI has no container publish
+# ottplay: Docker Hub alvit/ottplay-foss (CI docker-publish semver strips v; musl/Alpine)
+# solar: GHCR ghcr.io/4alvit/solar-forecast-langgraph (CI docker-publish; prefer public package)
 # inverter-dashboard: Docker Hub alvit/inverter-dashboard
 PORTAINER_IMAGE_TARGETS = {
     "ottplay-foss": ("alvit/ottplay-foss", True),
-    "solar-forecast": ("solar-forecast-solar-forecast", True),
+    "solar-forecast": ("ghcr.io/4alvit/solar-forecast-langgraph", True),
     "inverter-dashboard": ("alvit/inverter-dashboard", True),
 }
 

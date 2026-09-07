@@ -15,4 +15,4 @@ RUN chmod +x deploy-local.sh
 
 EXPOSE 9000
 
-CMD ["gunicorn", "-b", "127.0.0.1:9000", "-w", "1", "server:app"]
+CMD ["gunicorn", "-b", "0.0.0.0:9000", "-w", "1", "server:app"]

@@ -12,8 +12,8 @@ services:
       - DEPLOY_SCRIPT=/app/deploy-local.sh
       - CERBO_HOST=${CERBO_HOST:-Cerbo}
       - K3S_HOST=${K3S_HOST:-h7}
-      - ENERGY_RAG_REMOTE_DIR=${ENERGY_RAG_REMOTE_DIR:-/home/vmedvedev/deploy/energy-data-rag-pipeline}
-      - OBSERVABILITY_REMOTE_DIR=${OBSERVABILITY_REMOTE_DIR:-/home/vmedvedev/deploy/mqtt-observability-opentelemetry}
+      - ENERGY_RAG_REMOTE_DIR=${ENERGY_RAG_REMOTE_DIR:-/home/alvit/deploy/energy-data-rag-pipeline}
+      - OBSERVABILITY_REMOTE_DIR=${OBSERVABILITY_REMOTE_DIR:-/home/alvit/deploy/mqtt-observability-opentelemetry}
     volumes:
       # telegraf/promtail/grafana targets still live under inverter-monitoring checkout
       - /volume1/docker/inverter-monitoring:/deploy:rw

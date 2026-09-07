@@ -35,10 +35,10 @@ K3S_HOST = os.environ.get("K3S_HOST", "h7")
 
 # Remote paths on K3S_HOST (clone or sync these on the node, or use kubectl set image).
 ENERGY_RAG_REMOTE_DIR = os.environ.get(
-    "ENERGY_RAG_REMOTE_DIR", "/home/vmedvedev/deploy/energy-data-rag-pipeline"
+    "ENERGY_RAG_REMOTE_DIR", "/home/alvit/deploy/energy-data-rag-pipeline"
 )
 OBSERVABILITY_REMOTE_DIR = os.environ.get(
-    "OBSERVABILITY_REMOTE_DIR", "/home/vmedvedev/deploy/mqtt-observability-opentelemetry"
+    "OBSERVABILITY_REMOTE_DIR", "/home/alvit/deploy/mqtt-observability-opentelemetry"
 )
 
 TAG_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")

@@ -59,19 +59,20 @@ For stacks already managed under `terraform-portainer-synology/deployments/<slug
 | `TF_DEPLOY_HOST` | Optional SSH target that runs Terraform (recommended until terraform is installed on the NAS / mounted into the image) |
 
 
-### Stack secrets on `TF_DEPLOY_HOST` (Mac)
+### Stack secrets on Synology (webhook host)
 
-HCP workspace vars are **not** injected for `execution-mode = local`. Keep
-secrets **out of git** (even in the private `terraform-portainer-synology` repo):
+The webhook runs on Synology; `terraform apply` is SSH’d to `TF_DEPLOY_HOST`
+(Mac). HCP workspace vars are **not** injected for `execution-mode = local`.
+
+Keep secrets **on Synology** next to the webhook (not in git):
 
 ```bash
-# on tf-mac
-~/.config/victron-secrets/portainer-<slug>.env   # chmod 600, TF_VAR_* lines
+/volume1/docker/github-deploy-webhook/tf-secrets/portainer-<slug>.env
+# chmod 600, TF_VAR_* lines; mounted read-only at /tf-secrets in the container
 ```
 
-Example for inverter-monitoring: `portainer-inverter-monitoring.env` with
-`TF_VAR_influx_token`, `TF_VAR_grafana_admin_password`, etc. The webhook
-sources this file before `terraform apply` when present.
+The webhook loads that file and exports the vars over SSH before apply.
+Example: `portainer-inverter-monitoring.env` with `TF_VAR_influx_token`, etc.
 
 Recommended NAS layout: sync `terraform-portainer-synology` to `/volume1/docker/terraform-portainer-synology`, install a terraform binary on the NAS (or mount one), set `TF_DEPLOY_HOST` empty and mount root + credentials into the webhook container — **or** keep apply on the Mac via `TF_DEPLOY_HOST` with passwordless SSH from the container.
 

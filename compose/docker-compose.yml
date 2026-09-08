@@ -22,8 +22,10 @@ services:
       - PORTAINER_URL=${PORTAINER_URL:-http://192.0.2.10:9000}
       - TF_TOKEN_app_terraform_io=${TF_TOKEN_app_terraform_io:-}
       - TF_VAR_portainer_api_key=${TF_VAR_portainer_api_key:-}
+      - TF_SECRETS_DIR=/tf-secrets
       - INVERTER_MONITORING_DEPLOY_DIR=/deploy
     volumes:
       - /volume1/docker/inverter-monitoring:/deploy:rw
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/github-deploy-webhook/ssh-root:/root/.ssh:ro
+      - /volume1/docker/github-deploy-webhook/tf-secrets:/tf-secrets:ro

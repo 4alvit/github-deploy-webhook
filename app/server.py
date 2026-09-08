@@ -48,8 +48,13 @@ TF_DEPLOY_ROOT = os.environ.get(
     "TF_DEPLOY_ROOT", "/volume1/docker/deployment-infrastructure"
 )
 PORTAINER_URL = os.environ.get("PORTAINER_URL", "http://192.0.2.10:9000")
+# Per-stack Terraform secrets on the Synology webhook host (mounted into the
+# container). Files: $TF_SECRETS_DIR/portainer-<slug>.env with TF_VAR_* lines.
+# Loaded here and exported over SSH to TF_DEPLOY_HOST — terraform runs on the
+# Mac, but secrets live next to the webhook on Synology (never in git).
+TF_SECRETS_DIR = os.environ.get("TF_SECRETS_DIR", "/tf-secrets")
 # TF_TOKEN_app_terraform_io / TFE_TOKEN and TF_VAR_portainer_api_key must be in
-# the process env (or on TF_DEPLOY_HOST) — never log them.
+# the process env (or stack secrets file) — never log them.
 
 TAG_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -180,21 +185,47 @@ def _terraform_pull_cmd() -> str:
 def _terraform_apply_cmd(stack_slug: str) -> str:
     """Shell snippet: init+apply one stack under TF_DEPLOY_ROOT/deployments/<slug>.
 
-    Optional secrets file on TF_DEPLOY_HOST (never in git):
-      ~/.config/victron-secrets/portainer-<slug>.env
-    with TF_VAR_* lines (e.g. TF_VAR_influx_token=...). Sourced if present.
+    Secrets are loaded on the Synology webhook (see load_stack_tf_vars) and
+    exported over SSH — not sourced from the Mac home directory.
     """
     root = TF_DEPLOY_ROOT.rstrip("/")
-    # Quote paths for remote shell; slug already validated.
-    secrets = f"$HOME/.config/victron-secrets/portainer-{stack_slug}.env"
     return (
         "set -euo pipefail; "
         f"{_tf_path_export()}; "
-        f'if [ -f {secrets} ]; then set -a; . {secrets}; set +a; fi; '
         f"cd {root!r}/deployments/{stack_slug} && "
         "terraform init -input=false && "
         "terraform apply -input=false -auto-approve"
     )
+
+
+def load_stack_tf_vars(stack_slug: str) -> dict:
+    """Read TF_VAR_* from Synology-mounted secrets file for a stack slug."""
+    if not SLUG_PATTERN.fullmatch(stack_slug):
+        return {}
+    path = os.path.join(TF_SECRETS_DIR, f"portainer-{stack_slug}.env")
+    if not os.path.isfile(path):
+        return {}
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                if not key.startswith("TF_VAR_"):
+                    continue
+                if not re.fullmatch(r"TF_VAR_[A-Za-z_][A-Za-z0-9_]*", key):
+                    continue
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+                out[key] = val
+    except OSError as exc:
+        logger.warning("Failed reading stack secrets file: %s", sanitize_for_logging(str(exc)))
+        return {}
+    return out
 
 
 def slugs_from_github_push(payload: dict) -> list:
@@ -242,6 +273,10 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
                 env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
             elif key != "PORTAINER_API_KEY":
                 env_exports.append(f"export {key}={val!r}")
+    # Stack secrets from Synology ($TF_SECRETS_DIR/portainer-<slug>.env)
+    for key, val in load_stack_tf_vars(stack_slug).items():
+        env_exports.append(f"export {key}={val!r}")
+
     if extra_env:
         for k, v in extra_env.items():
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
@@ -370,6 +405,8 @@ def deploy_portainer_image_release(stack_slug: str, tag: str) -> tuple:
                 env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
             elif key != "PORTAINER_API_KEY":
                 env_exports.append(f"export {key}={val!r}")
+    for key, val in load_stack_tf_vars(stack_slug).items():
+        env_exports.append(f"export {key}={val!r}")
     for k, v in extra.items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
             return False, "Failed: invalid env name"

@@ -35,8 +35,8 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 | `release` / `push` / tag | `inverter-dashboard` | Pin `alvit/inverter-dashboard:<tag>` in compose on `TF_DEPLOY_HOST`, then Terraform apply |
 | `release` / tag | `ottplay-foss` | Pin `alvit/ottplay-foss:<semver>` (strips leading `v`) + Terraform apply (`pull_image=true`) |
 | `release` / tag | `solar-forecast-langgraph` | Pin `ghcr.io/4alvit/solar-forecast-langgraph:<semver>` (strips leading `v`) + Terraform apply (`pull_image=true`; GHCR package should be public) |
-| `push` / `release` / tag | `energy-data-rag-pipeline` | SSH `K3S_HOST` (default `example-worker`) → energy-rag redeploy |
-| `push` / tag | `mqtt-observability-opentelemetry` | SSH `example-worker` → observability redeploy |
+| `push` / `release` / tag | `energy-data-rag-pipeline` / `energy-rag` | SSH `K3S_HOST` (default `example-worker`) → energy-rag redeploy (**never** Portainer/Synology) |
+| `push` / `release` / tag | `mqtt-observability-opentelemetry` / `observability` | SSH `example-worker` → observability (prometheus/tempo/grafana) redeploy (**never** Portainer/Synology) |
 | GitLab push/tag | same project names | same k3s targets via `/webhook/gitlab` |
 
 ### Portainer / Terraform redeploy
@@ -87,7 +87,17 @@ Recommended NAS layout: sync `deployment-infrastructure` to `/volume1/docker/dep
 
 Env knobs (see `compose/.env.example`): `K3S_HOST`, `ENERGY_RAG_REMOTE_DIR`, `OBSERVABILITY_REMOTE_DIR`, `GITLAB_WEBHOOK_TOKEN`.
 
-**Note:** Synology `inverter-monitoring` (grafana/loki/telegraf/promtail/influxdb) stays on Synology Portainer+TF (not k3s). Lean observability (prometheus/tempo/grafana) and energy-rag live on example-worker.
+**Hard rule — k3s only (never Synology Portainer):** Releases, tags, and pushes for
+`energy-data-rag-pipeline` / `energy-rag` and `mqtt-observability-opentelemetry` /
+`observability` are routed **only** to `redeploy_k3s()` → `K3S_HOST` (example-worker). They are
+**not** in `PORTAINER_STACK_TARGETS`; module load fails if those maps ever overlap,
+and handlers always check `K3S_TARGETS` before Portainer so k3s wins on conflict.
+After the migration, remove any leftover Synology compose/stacks for those apps —
+do not re-add them as Portainer webhook targets.
+
+**Separate stack:** Synology `inverter-monitoring` (grafana/loki/telegraf/promtail/influxdb)
+stays on Synology Portainer+TF. That Grafana is not the lean observability stack on example-worker
+(prometheus/tempo/grafana).
 
 ## GitLab webhook setup
 
@@ -107,6 +117,19 @@ Env knobs (see `compose/.env.example`): `K3S_HOST`, `ENERGY_RAG_REMOTE_DIR`, `OB
 5. `terraform apply` in `deployment-infrastructure/deployments/github-deploy-webhook`
 6. Point GitHub webhooks at `/webhook`; GitLab at `/webhook/gitlab`
 7. For TF redeploys: sync `deployment-infrastructure` onto the NAS (or set `TF_DEPLOY_HOST`) and inject `TF_TOKEN_app_terraform_io` + `TF_VAR_portainer_api_key`
+
+## Redeploy this webhook image (after merge)
+
+Typical cutover on Synology (local image `github-deploy-webhook:latest`, Portainer
+stack `github-deploy-webhook`, `PullImage` false if the stack pins a local tag):
+
+```bash
+# on Synology — update the build checkout, then rebuild
+cd /volume1/docker/github-deploy-webhook/build
+git fetch origin && git checkout main && git pull --ff-only
+/usr/local/bin/docker build -t github-deploy-webhook:latest -f app/Dockerfile app/
+# then update/recreate the Portainer stack so it picks up the new local image
+```
 
 ## Security
 

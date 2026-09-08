@@ -9,3 +9,4 @@ __pycache__/
 local.generated.*
 ssh-root/
 .DS_Store
+.venv/

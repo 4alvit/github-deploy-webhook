@@ -7,6 +7,12 @@ Handles:
 - GitLab token (X-Gitlab-Token / GITLAB_WEBHOOK_TOKEN)
 - push/tag events routed by project name to Cerbo/Synology or k3s (example-worker)
 
+Routing invariant: energy-rag and lean observability (prometheus/tempo/grafana
+on k3s) MUST never be Portainer/Synology targets. Synology inverter-monitoring
+Grafana/Loki/Telegraf is a separate stack. Handlers always consult K3S_TARGETS
+before PORTAINER_STACK_TARGETS so k3s wins if a mistaken Portainer mapping is
+ever added; module load fails if the maps overlap.
+
 Run with: python server.py
 """
 
@@ -60,6 +66,7 @@ TAG_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 # GitHub/GitLab repo name → Portainer stack slug (Terraform deployments/<slug>)
+# Do NOT list energy-rag / observability repos here (see K3S_ONLY_REPOS).
 PORTAINER_STACK_TARGETS = {
     # Repo name → deployments/<slug>. Prefer deployment-infrastructure pushes
     # for compose-only stacks (frigate, hls-proxy, …).
@@ -81,13 +88,26 @@ PORTAINER_IMAGE_TARGETS = {
     "inverter-dashboard": ("alvit/inverter-dashboard", True),
 }
 
-# Map GitHub/GitLab project names → k3s deploy targets
+# Map GitHub/GitLab project names → k3s deploy targets on example-worker.
+# energy-rag + lean observability (prometheus/tempo/grafana) deploy ONLY via
+# redeploy_k3s() → K3S_HOST. Never add these repos to PORTAINER_STACK_TARGETS —
+# Synology inverter-monitoring Grafana is a separate Portainer stack.
 K3S_TARGETS = {
     "energy-data-rag-pipeline": "energy-rag",
     "energy-rag": "energy-rag",
     "mqtt-observability-opentelemetry": "observability",
     "observability": "observability",
 }
+
+# Explicit allowlist of repos that must never hit Synology Portainer.
+K3S_ONLY_REPOS = frozenset(K3S_TARGETS.keys())
+
+_overlap = K3S_ONLY_REPOS & frozenset(PORTAINER_STACK_TARGETS.keys())
+if _overlap:
+    raise RuntimeError(
+        "K3S_ONLY_REPOS must not appear in PORTAINER_STACK_TARGETS: "
+        + ", ".join(sorted(_overlap))
+    )
 
 
 def verify_github_signature(payload: bytes, signature: str) -> bool:
@@ -675,15 +695,40 @@ def webhook_gitlab():
 
 
 def route_k3s_or_ignore(repo: str, tag: str = "latest"):
-    """Route by project name to k3s targets."""
+    """Route by project name: K3S_TARGETS first, then PORTAINER_STACK_TARGETS.
+
+    energy-rag / observability must never fall through to Portainer; k3s wins
+    if both maps ever listed the same repo (module load also asserts no overlap).
+    """
     target = K3S_TARGETS.get(repo)
-    if not target:
-        logger.info("No k3s target for repo=%s", sanitize_for_logging(repo))
-        return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
-    success, msg = redeploy_k3s(target, tag=tag or "latest")
-    status = "deployed" if success else "failed"
-    code = 200 if success else 500
-    return jsonify({"status": status, "target": target, "tag": tag, "message": msg}), code
+    if target:
+        success, msg = redeploy_k3s(target, tag=tag or "latest")
+        status = "deployed" if success else "failed"
+        code = 200 if success else 500
+        return jsonify(
+            {"status": status, "target": target, "tag": tag, "message": msg, "via": "k3s"}
+        ), code
+
+    if repo in PORTAINER_STACK_TARGETS:
+        slug = PORTAINER_STACK_TARGETS[repo]
+        if slug in PORTAINER_IMAGE_TARGETS and tag and tag != "latest":
+            success, msg = deploy_portainer_image_release(slug, tag)
+        else:
+            success, msg = redeploy_portainer_stack(slug)
+        status = "deployed" if success else "failed"
+        code = 200 if success else 500
+        return jsonify(
+            {
+                "status": status,
+                "stack": slug,
+                "tag": tag,
+                "message": msg,
+                "via": "portainer",
+            }
+        ), code
+
+    logger.info("No deploy target for repo=%s", sanitize_for_logging(repo))
+    return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
 
 
 
@@ -769,6 +814,20 @@ def handle_github_workflow_run(payload: dict):
             }
         ), code
 
+    # k3s before Portainer so energy-rag / observability never hit Synology.
+    if repo in K3S_TARGETS:
+        target = K3S_TARGETS[repo]
+        success, msg = redeploy_k3s(target, tag="latest")
+        code = 200 if success else 500
+        return jsonify(
+            {
+                "status": "deployed" if success else "failed",
+                "target": target,
+                "message": msg,
+                "via": "workflow_run+k3s",
+            }
+        ), code
+
     if repo in PORTAINER_STACK_TARGETS:
         slug = PORTAINER_STACK_TARGETS[repo]
         success, msg = redeploy_portainer_stack(slug)
@@ -809,6 +868,10 @@ def handle_github_release(payload: dict):
     if repo == "inverter-control":
         success, msg = update_inverter_control(tag)
         results["inverter-control"] = {"success": success, "message": msg}
+    elif repo in K3S_TARGETS:
+        # Prefer k3s before Portainer (energy-rag / observability must stay on example-worker).
+        success, msg = redeploy_k3s(K3S_TARGETS[repo], tag=tag)
+        results[K3S_TARGETS[repo]] = {"success": success, "message": msg}
     elif repo in PORTAINER_STACK_TARGETS:
         slug = PORTAINER_STACK_TARGETS[repo]
         if slug in PORTAINER_IMAGE_TARGETS:
@@ -816,9 +879,6 @@ def handle_github_release(payload: dict):
         else:
             success, msg = redeploy_portainer_stack(slug)
         results[slug] = {"success": success, "message": msg}
-    elif repo in K3S_TARGETS:
-        success, msg = redeploy_k3s(K3S_TARGETS[repo], tag=tag)
-        results[K3S_TARGETS[repo]] = {"success": success, "message": msg}
     else:
         return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
 
@@ -835,6 +895,9 @@ def handle_github_push(payload: dict):
     # Tag pushes on GitHub also arrive as push with refs/tags/
     if ref.startswith("refs/tags/"):
         tag = ref.replace("refs/tags/", "")
+        # k3s before Portainer so energy-rag / observability never hit Synology.
+        if repo in K3S_TARGETS:
+            return route_k3s_or_ignore(repo, tag=tag)
         if repo in PORTAINER_STACK_TARGETS:
             slug = PORTAINER_STACK_TARGETS[repo]
             if slug in PORTAINER_IMAGE_TARGETS:
@@ -852,8 +915,6 @@ def handle_github_push(payload: dict):
                     "via": "tag-push+terraform",
                 }
             ), code
-        if repo in K3S_TARGETS:
-            return route_k3s_or_ignore(repo, tag=tag)
         return jsonify({"status": "ignored", "reason": "tag push for unknown repo"})
 
     if branch not in ALLOWED_BRANCHES:
@@ -908,6 +969,10 @@ def handle_github_push(payload: dict):
             }
         ), code
 
+    # k3s before Portainer so energy-rag / observability never hit Synology.
+    if repo in K3S_TARGETS:
+        return route_k3s_or_ignore(repo, tag="latest")
+
     if repo in PORTAINER_STACK_TARGETS:
         slug = PORTAINER_STACK_TARGETS[repo]
         success, msg = redeploy_portainer_stack(slug)
@@ -916,9 +981,6 @@ def handle_github_push(payload: dict):
         return jsonify(
             {"status": status, "stack": slug, "message": msg, "via": "terraform"}
         ), code
-
-    if repo in K3S_TARGETS:
-        return route_k3s_or_ignore(repo, tag="latest")
 
     logger.info("Ignoring push to repo: %s", sanitize_for_logging(repo))
     return jsonify({"status": "ignored", "repo": repo})

@@ -25,6 +25,18 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 | `POST /webhook/gitlab` | GitLab `X-Gitlab-Token` (`GITLAB_WEBHOOK_TOKEN`) | GitLab |
 | `GET /health` | none | probes |
 
+Each delivery endpoint requires its own configured credential. If `WEBHOOK_SECRET`
+is absent, `/webhook` returns HTTP 503; if `GITLAB_WEBHOOK_TOKEN` is absent,
+`/webhook/gitlab` returns HTTP 503. Missing or invalid delivery credentials return
+HTTP 401. Authentication happens before payload parsing or deployment dispatch.
+`GET /health` remains available, and either provider can be configured independently.
+
+**Existing installations:** deliveries are no longer accepted without a configured
+server credential. Set the same GitHub secret or GitLab token in the service
+environment and the corresponding provider's webhook settings before the next
+service restart. An unused provider can remain unconfigured; its endpoint stays
+disabled. GitHub signatures must authenticate the exact delivered body.
+
 ## Handlers
 
 | Event | Repo / project | Action |

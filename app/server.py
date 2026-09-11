@@ -113,10 +113,9 @@ if _overlap:
 def verify_github_signature(payload: bytes, signature: str) -> bool:
     """Verify GitHub webhook HMAC signature."""
     if not WEBHOOK_SECRET:
-        logger.warning("WEBHOOK_SECRET not set, skipping GitHub verification")
-        return True
+        return False
 
-    if not signature:
+    if not re.fullmatch(r"sha256=[0-9a-f]{64}", signature):
         return False
 
     expected = "sha256=" + hmac.new(WEBHOOK_SECRET.encode(), payload, hashlib.sha256).hexdigest()
@@ -126,11 +125,10 @@ def verify_github_signature(payload: bytes, signature: str) -> bool:
 def verify_gitlab_token(token: str) -> bool:
     """Verify GitLab X-Gitlab-Token against GITLAB_WEBHOOK_TOKEN."""
     if not GITLAB_WEBHOOK_TOKEN:
-        logger.warning("GITLAB_WEBHOOK_TOKEN not set, skipping GitLab verification")
-        return True
+        return False
     if not token:
         return False
-    return hmac.compare_digest(token, GITLAB_WEBHOOK_TOKEN)
+    return hmac.compare_digest(token.encode("utf-8"), GITLAB_WEBHOOK_TOKEN.encode("utf-8"))
 
 
 def run_command(cmd: list, timeout: int = 300) -> tuple:
@@ -632,6 +630,10 @@ def health():
 @app.route("/webhook", methods=["POST"])
 def webhook():
     """GitHub webhook endpoint (HMAC)."""
+    if not WEBHOOK_SECRET:
+        logger.error("GitHub webhook disabled: WEBHOOK_SECRET is not configured")
+        return jsonify({"error": "GitHub webhook secret is not configured"}), 503
+
     signature = request.headers.get("X-Hub-Signature-256", "")
     if not verify_github_signature(request.data, signature):
         logger.warning("Invalid GitHub webhook signature")
@@ -655,6 +657,10 @@ def webhook():
 @app.route("/webhook/gitlab", methods=["POST"])
 def webhook_gitlab():
     """GitLab webhook endpoint (X-Gitlab-Token)."""
+    if not GITLAB_WEBHOOK_TOKEN:
+        logger.error("GitLab webhook disabled: GITLAB_WEBHOOK_TOKEN is not configured")
+        return jsonify({"error": "GitLab webhook token is not configured"}), 503
+
     token = request.headers.get("X-Gitlab-Token", "")
     if not verify_gitlab_token(token):
         logger.warning("Invalid GitLab webhook token")

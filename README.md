@@ -37,25 +37,50 @@ environment and the corresponding provider's webhook settings before the next
 service restart. An unused provider can remain unconfigured; its endpoint stays
 disabled. GitHub signatures must authenticate the exact delivered body.
 
-## Handlers
+## Release and deployment policy
 
-| Event | Repo / project | Action |
-|-------|----------------|--------|
-| `workflow_run` (CI success) | `inverter-monitoring` | Sync configs + **Portainer TF** `deployments/inverter-monitoring` (push alone waits for CI unless config-only) |
-| `release` | `inverter-control` | SSH Cerbo → `update.sh` |
-| `push` (main) | `terraform-portainer-synology` | Per-stack **`terraform apply`** for each touched `deployments/<slug>/` (git pull on `TF_DEPLOY_HOST` first) |
-| `release` / `push` / tag | `inverter-dashboard` | Pin `alvit/inverter-dashboard:<tag>` in compose on `TF_DEPLOY_HOST`, then Terraform apply |
-| `release` / tag | `ottplay-foss` | Pin `alvit/ottplay-foss:<semver>` (strips leading `v`) + Terraform apply (`pull_image=true`) |
-| `release` / tag | `solar-forecast-langgraph` | Pin `ghcr.io/4alvit/solar-forecast-langgraph:<semver>` (strips leading `v`) + Terraform apply (`pull_image=true`; GHCR package should be public) |
-| `push` / `release` / tag | `energy-data-rag-pipeline` / `energy-rag` | SSH `K3S_HOST` (default `h7`) → energy-rag redeploy (**never** Portainer/Synology) |
-| `push` / `release` / tag | `mqtt-observability-opentelemetry` / `observability` | SSH `h7` → observability (prometheus/tempo/grafana) redeploy (**never** Portainer/Synology) |
-| GitLab push/tag | same project names | same k3s targets via `/webhook/gitlab` |
+Deployment is manual by default. Keep `AUTO_DEPLOY_STABLE_RELEASES=false` in
+Compose/Portainer, including when upgrading an existing installation. GitHub
+branch pushes, tag pushes and successful `workflow_run` deliveries are
+acknowledged as `ignored`. GitLab push/tag deliveries are also authenticated and
+ignored. They never run Terraform, SSH, config synchronization or container
+restarts.
+
+A GitHub release can reach the existing deployment routes only when all of these
+conditions hold:
+
+- The action is `published`, with explicit `draft: false` and `prerelease: false`.
+- The tag is exactly `vX.Y.Z`; nightly, beta, RC and build-metadata tags are rejected.
+- The service has explicitly been started with `AUTO_DEPLOY_STABLE_RELEASES=true`.
+
+Normal operation keeps that last switch off. In the application's repository,
+validate and build a candidate using `python3 scripts/release.py check` and
+`python3 scripts/release.py package`, then request an RC and promote its existing
+artifacts with `python3 scripts/release.py stable --rc vX.Y.Z-rc.N`. Complete the
+separate registry-promotion step, verify its published image digest, review the
+infrastructure change, and run the existing operator deployment script or an
+approved Terraform plan. Deployment helpers in `app/server.py` remain available
+for explicit operator tools; receiving a webhook is not authorization to invoke
+them.
+
+For a controlled compatibility cutover, the switch may be enabled only after the
+selected stable release's images have reached the registry. Redeliver that
+published release from GitHub, verify the rollout, then restore the switch to
+`false`. Do not leave the switch enabled for normal release publication: the
+listener does not verify registry readiness and the release event can arrive
+before registry promotion. GitLab and push/CI deployment stay disabled even
+while the stable-release switch is enabled.
+
+Opted-in stable releases keep the existing routing: inverter-control uses Cerbo;
+energy-rag and lean observability use k3s on h7; mapped Synology stacks use
+Portainer/Terraform. k3s targets always take precedence over a conflicting
+Portainer entry.
 
 ### Portainer / Terraform redeploy
 
 For stacks already managed under `terraform-portainer-synology/deployments/<slug>`:
 
-1. Webhook calls `redeploy_portainer_stack(slug)`.
+1. An explicit operator action (or an opted-in stable release) calls `redeploy_portainer_stack(slug)`.
 2. Prefer **SSH** to `TF_DEPLOY_HOST` (a host with Terraform + checkout + HCP token). If unset, run Terraform **locally** inside the container / on the NAS.
 3. Command: `cd $TF_DEPLOY_ROOT/deployments/<slug> && terraform init -input=false && terraform apply -input=false -auto-approve`
 4. Workspaces: org `victron-venus`, name `portainer-<slug>`, **execution-mode = local** (NAS unreachable from TFC remote agents).
@@ -90,8 +115,8 @@ Recommended NAS layout: sync `terraform-portainer-synology` to `/volume1/docker/
 
 ### k3s redeploy (end-to-end)
 
-1. Push or tag on GitHub/GitLab for `energy-data-rag-pipeline` or `mqtt-observability-opentelemetry`.
-2. Webhook verifies signature/token.
+1. Promote and publish the approved stable image, then authorize its deployment explicitly.
+2. For an opted-in GitHub stable release, the webhook verifies its signature and stable metadata.
 3. App SSHes to `K3S_HOST` (`h7`) and either:
    - runs `deploy/k3s/deploy.sh` if the checkout exists at `ENERGY_RAG_REMOTE_DIR` / `OBSERVABILITY_REMOTE_DIR`, or
    - `kubectl set image` / `rollout restart` via `sudo k3s kubectl`.
@@ -99,7 +124,7 @@ Recommended NAS layout: sync `terraform-portainer-synology` to `/volume1/docker/
 
 Env knobs (see `compose/.env.example`): `K3S_HOST`, `ENERGY_RAG_REMOTE_DIR`, `OBSERVABILITY_REMOTE_DIR`, `GITLAB_WEBHOOK_TOKEN`.
 
-**Hard rule — k3s only (never Synology Portainer):** Releases, tags, and pushes for
+**Hard rule — k3s only (never Synology Portainer):** Explicit deployments and opted-in stable releases for
 `energy-data-rag-pipeline` / `energy-rag` and `mqtt-observability-opentelemetry` /
 `observability` are routed **only** to `redeploy_k3s()` → `K3S_HOST` (h7). They are
 **not** in `PORTAINER_STACK_TARGETS`; module load fails if those maps ever overlap,
@@ -116,9 +141,9 @@ stays on Synology Portainer+TF. That Grafana is not the lean observability stack
 1. In the GitLab project → **Settings → Webhooks**.
 2. URL: `https://<your-tunnel-host>/webhook/gitlab` (same public hostname as GitHub, path `/webhook/gitlab`).
 3. Secret token: value of `GITLAB_WEBHOOK_TOKEN` (sent as `X-Gitlab-Token`).
-4. Trigger: **Push events** and **Tag push events** (or Releases if preferred).
+4. Push and tag deliveries can be used to verify authentication only; they return `ignored` and do not deploy.
 5. SSL verification: enabled.
-6. Ensure the Synology container has passwordless SSH to `h7` (same keys as for Cerbo).
+6. Run deployment through reviewed operator scripts after stable registry promotion.
 
 ## Cutover from inverter-monitoring
 

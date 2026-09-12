@@ -11,6 +11,7 @@ services:
       - "9001:9000"
     environment:
       - WEBHOOK_SECRET=${WEBHOOK_SECRET}
+      - AUTO_DEPLOY_STABLE_RELEASES=${AUTO_DEPLOY_STABLE_RELEASES:-false}
       - GITLAB_WEBHOOK_TOKEN=${GITLAB_WEBHOOK_TOKEN:-}
       - DEPLOY_SCRIPT=/app/deploy-local.sh
       - CERBO_HOST=${CERBO_HOST:-Cerbo}

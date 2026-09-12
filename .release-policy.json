@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "repository": "4alvit/github-deploy-webhook",
+  "mode": "validation-only",
+  "default_branch": "main",
+  "validation_workflows": [
+    "ci.yml",
+    "release-security.yml"
+  ],
+  "artifact_pattern": "release-assets*",
+  "local_checks": [
+    "bash scripts/ci.sh",
+    "bash scripts/ci.sh security"
+  ],
+  "notes": [
+    "Infrastructure webhook has no version metadata: PR/nightly validation only until a versioned product release is declared."
+  ]
+}

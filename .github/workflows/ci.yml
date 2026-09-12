@@ -1,39 +1,29 @@
 name: CI
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'tests/**'
-      - '.github/workflows/**'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'tests/**'
-      - '.github/workflows/**'
-
 permissions:
   contents: read
-
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: app/requirements.txt
-      - name: Install runtime dependencies
-        run: |
-          python -m pip install --only-binary=:all: -r app/requirements.txt
-      - name: Check Python syntax
-        run: python -m compileall -q app tests
-      - name: Test authentication and deployment routing without hardware
-        run: python -m unittest discover -s tests -v
+    - name: Check out source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Set up Python
+      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      with:
+        python-version: '3.12'
+        cache: pip
+        cache-dependency-path: app/requirements.txt
+    - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      with:
+        version: 0.12.7
+    - name: Run local syntax and unittest contract
+      run: bash scripts/ci.sh
+'on':
+  push:
+    branches:
+    - main
+  pull_request:
+    branches:
+    - main
+  workflow_call: {}

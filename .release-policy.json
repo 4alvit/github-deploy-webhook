@@ -3,17 +3,15 @@
   "repository": "4alvit/github-deploy-webhook",
   "mode": "validation-only",
   "default_branch": "main",
-  "validation_workflows": [
-    "ci.yml",
-    "release-security.yml"
-  ],
+  "validation_workflows": [],
   "artifact_pattern": "release-assets*",
   "local_checks": [
     "bash scripts/ci.sh",
     "bash scripts/ci.sh security"
   ],
   "notes": [
-    "Infrastructure webhook has no version metadata: PR/nightly validation only until a versioned product release is declared."
+    "This operational webhook has no application release version. Validation and security scans run locally; production deployment remains an explicit operator action."
   ],
-  "visibility": "private"
+  "visibility": "private",
+  "ci_execution": "local"
 }

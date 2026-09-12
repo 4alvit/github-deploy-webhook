@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import sys
 import unittest
 from pathlib import Path
@@ -12,7 +11,7 @@ APP_DIR = Path(__file__).resolve().parents[1] / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-import server  # noqa: E402
+import server
 
 
 class TestK3SPortainerMaps(unittest.TestCase):
@@ -20,7 +19,9 @@ class TestK3SPortainerMaps(unittest.TestCase):
         self.assertEqual(server.K3S_ONLY_REPOS, frozenset(server.K3S_TARGETS.keys()))
 
     def test_no_overlap_with_portainer_stack_targets(self):
-        overlap = server.K3S_ONLY_REPOS & frozenset(server.PORTAINER_STACK_TARGETS.keys())
+        overlap = server.K3S_ONLY_REPOS & frozenset(
+            server.PORTAINER_STACK_TARGETS.keys()
+        )
         self.assertFalse(overlap, f"unexpected overlap: {overlap}")
 
     def test_energy_rag_and_observability_are_k3s_only(self):
@@ -41,7 +42,9 @@ class TestK3SPortainerMaps(unittest.TestCase):
             clear=False,
         ):
             # Re-exec the assert logic the module uses at load time.
-            overlap = server.K3S_ONLY_REPOS & frozenset(server.PORTAINER_STACK_TARGETS.keys())
+            overlap = server.K3S_ONLY_REPOS & frozenset(
+                server.PORTAINER_STACK_TARGETS.keys()
+            )
             self.assertTrue(overlap)
             with self.assertRaises(RuntimeError):
                 if overlap:
@@ -55,27 +58,35 @@ class TestReleaseRoutingPrefersK3S(unittest.TestCase):
     def setUp(self):
         self.app_ctx = server.app.app_context()
         self.app_ctx.push()
+        self.opt_in = mock.patch.object(server, "AUTO_DEPLOY_STABLE_RELEASES", True)
+        self.opt_in.start()
 
     def tearDown(self):
+        self.opt_in.stop()
         self.app_ctx.pop()
 
     def test_release_routes_energy_rag_to_k3s_even_if_portainer_mapped(self):
         payload = {
             "action": "published",
-            "release": {"tag_name": "v1.2.3"},
+            "release": {"tag_name": "v1.2.3", "draft": False, "prerelease": False},
             "repository": {"name": "energy-data-rag-pipeline"},
         }
-        with mock.patch.dict(
-            server.PORTAINER_STACK_TARGETS,
-            {"energy-data-rag-pipeline": "should-not-use"},
-            clear=False,
-        ), mock.patch.object(
-            server, "redeploy_k3s", return_value=(True, "ok-k3s")
-        ) as k3s, mock.patch.object(
-            server, "redeploy_portainer_stack", return_value=(True, "ok-portainer")
-        ) as portainer, mock.patch.object(
-            server, "deploy_portainer_image_release", return_value=(True, "ok-img")
-        ) as img:
+        with (
+            mock.patch.dict(
+                server.PORTAINER_STACK_TARGETS,
+                {"energy-data-rag-pipeline": "should-not-use"},
+                clear=False,
+            ),
+            mock.patch.object(
+                server, "redeploy_k3s", return_value=(True, "ok-k3s")
+            ) as k3s,
+            mock.patch.object(
+                server, "redeploy_portainer_stack", return_value=(True, "ok-portainer")
+            ) as portainer,
+            mock.patch.object(
+                server, "deploy_portainer_image_release", return_value=(True, "ok-img")
+            ) as img,
+        ):
             resp = server.handle_github_release(payload)
             data = resp.get_json()
             self.assertEqual(data["status"], "deployed")
@@ -84,48 +95,55 @@ class TestReleaseRoutingPrefersK3S(unittest.TestCase):
             portainer.assert_not_called()
             img.assert_not_called()
 
-    def test_tag_push_routes_observability_to_k3s_before_portainer(self):
+    def test_tag_push_is_ignored_even_with_stable_opt_in(self):
         payload = {
             "ref": "refs/tags/v9.9.9",
             "repository": {"name": "mqtt-observability-opentelemetry"},
         }
-        with mock.patch.dict(
-            server.PORTAINER_STACK_TARGETS,
-            {"mqtt-observability-opentelemetry": "should-not-use"},
-            clear=False,
-        ), mock.patch.object(
-            server, "redeploy_k3s", return_value=(True, "ok-k3s")
-        ) as k3s, mock.patch.object(
-            server, "redeploy_portainer_stack", return_value=(True, "ok-portainer")
-        ) as portainer:
+        with (
+            mock.patch.dict(
+                server.PORTAINER_STACK_TARGETS,
+                {"mqtt-observability-opentelemetry": "should-not-use"},
+                clear=False,
+            ),
+            mock.patch.object(
+                server, "redeploy_k3s", return_value=(True, "ok-k3s")
+            ) as k3s,
+            mock.patch.object(
+                server, "redeploy_portainer_stack", return_value=(True, "ok-portainer")
+            ) as portainer,
+        ):
             resp, code = server.handle_github_push(payload)
             data = resp.get_json()
             self.assertEqual(code, 200)
-            self.assertEqual(data["status"], "deployed")
-            self.assertEqual(data.get("via"), "k3s")
-            k3s.assert_called_once_with("observability", tag="v9.9.9")
+            self.assertEqual(data["status"], "ignored")
+            k3s.assert_not_called()
             portainer.assert_not_called()
 
-    def test_branch_push_routes_energy_rag_to_k3s_before_portainer(self):
+    def test_branch_push_is_ignored_even_with_stable_opt_in(self):
         payload = {
             "ref": "refs/heads/main",
             "repository": {"name": "energy-rag"},
             "commits": [],
         }
-        with mock.patch.dict(
-            server.PORTAINER_STACK_TARGETS,
-            {"energy-rag": "should-not-use"},
-            clear=False,
-        ), mock.patch.object(
-            server, "redeploy_k3s", return_value=(True, "ok-k3s")
-        ) as k3s, mock.patch.object(
-            server, "redeploy_portainer_stack", return_value=(True, "ok-portainer")
-        ) as portainer:
+        with (
+            mock.patch.dict(
+                server.PORTAINER_STACK_TARGETS,
+                {"energy-rag": "should-not-use"},
+                clear=False,
+            ),
+            mock.patch.object(
+                server, "redeploy_k3s", return_value=(True, "ok-k3s")
+            ) as k3s,
+            mock.patch.object(
+                server, "redeploy_portainer_stack", return_value=(True, "ok-portainer")
+            ) as portainer,
+        ):
             resp, code = server.handle_github_push(payload)
             data = resp.get_json()
             self.assertEqual(code, 200)
-            self.assertEqual(data["via"], "k3s")
-            k3s.assert_called_once_with("energy-rag", tag="latest")
+            self.assertEqual(data["status"], "ignored")
+            k3s.assert_not_called()
             portainer.assert_not_called()
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-import server  # noqa: E402
+import server
 
 
 class TestWebhookAuthentication(unittest.TestCase):
@@ -118,11 +118,9 @@ class TestWebhookAuthentication(unittest.TestCase):
                 self.assertEqual(self.gitlab(token).status_code, 401)
                 self.assert_no_dispatch()
 
-    def test_valid_gitlab_token_reaches_router(self):
+    def test_valid_gitlab_token_authenticates_without_deploying(self):
         self.assertEqual(self.gitlab(self.token).status_code, 200)
-        self.handlers["route_k3s_or_ignore"].assert_called_once_with(
-            "energy-rag", tag="latest"
-        )
+        self.handlers["route_k3s_or_ignore"].assert_not_called()
 
     def test_github_hmac_does_not_authenticate_gitlab(self):
         self.assertEqual(self.gitlab(self.sign(b"{}")).status_code, 401)

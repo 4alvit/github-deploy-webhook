@@ -5,7 +5,8 @@ Deploy webhook listener (GitHub + GitLab) for Victron home lab.
 Handles:
 - GitHub HMAC (X-Hub-Signature-256 / WEBHOOK_SECRET)
 - GitLab token (X-Gitlab-Token / GITLAB_WEBHOOK_TOKEN)
-- push/tag events routed by project name to Cerbo/Synology or k3s (example-worker)
+- published stable release routing only after explicit deployment opt-in
+- push, tag and workflow completion deliveries never deploy
 
 Routing invariant: energy-rag and lean observability (prometheus/tempo/grafana
 on k3s) MUST never be Portainer/Synology targets. Synology inverter-monitoring
@@ -34,7 +35,13 @@ logger = logging.getLogger(__name__)
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 GITLAB_WEBHOOK_TOKEN = os.environ.get("GITLAB_WEBHOOK_TOKEN", "")
 DEPLOY_SCRIPT = os.environ.get("DEPLOY_SCRIPT", "/app/deploy-local.sh")
-ALLOWED_BRANCHES = ["main", "master"]
+# Disabled by default: registry publication and deployment are separate operator steps.
+AUTO_DEPLOY_STABLE_RELEASES = (
+    os.environ.get("AUTO_DEPLOY_STABLE_RELEASES", "false").lower() == "true"
+)
+STABLE_TAG_PATTERN = re.compile(
+    r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+)
 
 CERBO_HOST = os.environ.get("CERBO_HOST", "Cerbo")
 K3S_HOST = os.environ.get("K3S_HOST", "example-worker")
@@ -118,7 +125,10 @@ def verify_github_signature(payload: bytes, signature: str) -> bool:
     if not re.fullmatch(r"sha256=[0-9a-f]{64}", signature):
         return False
 
-    expected = "sha256=" + hmac.new(WEBHOOK_SECRET.encode(), payload, hashlib.sha256).hexdigest()
+    expected = (
+        "sha256="
+        + hmac.new(WEBHOOK_SECRET.encode(), payload, hashlib.sha256).hexdigest()
+    )
     return hmac.compare_digest(expected, signature)
 
 
@@ -128,13 +138,17 @@ def verify_gitlab_token(token: str) -> bool:
         return False
     if not token:
         return False
-    return hmac.compare_digest(token.encode("utf-8"), GITLAB_WEBHOOK_TOKEN.encode("utf-8"))
+    return hmac.compare_digest(
+        token.encode("utf-8"), GITLAB_WEBHOOK_TOKEN.encode("utf-8")
+    )
 
 
 def run_command(cmd: list, timeout: int = 300) -> tuple:
     """Run command and return (success, output)."""
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, check=False
+        )
         return result.returncode == 0, result.stdout + result.stderr
     except subprocess.TimeoutExpired:
         return False, "Command timed out"
@@ -241,7 +255,9 @@ def load_stack_tf_vars(stack_slug: str) -> dict:
                     val = val[1:-1]
                 out[key] = val
     except OSError as exc:
-        logger.warning("Failed reading stack secrets file: %s", sanitize_for_logging(str(exc)))
+        logger.warning(
+            "Failed reading stack secrets file: %s", sanitize_for_logging(str(exc))
+        )
         return {}
     return out
 
@@ -265,6 +281,7 @@ def slugs_from_github_push(payload: dict) -> list:
                     found.append(slug)
     return found
 
+
 def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
     """Redeploy a Portainer-managed stack via Terraform apply (local exec + HCP state).
 
@@ -287,7 +304,9 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
     ):
         val = os.environ.get(key)
         if val:
-            if key == "PORTAINER_API_KEY" and not os.environ.get("TF_VAR_portainer_api_key"):
+            if key == "PORTAINER_API_KEY" and not os.environ.get(
+                "TF_VAR_portainer_api_key"
+            ):
                 env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
             elif key != "PORTAINER_API_KEY":
                 env_exports.append(f"export {key}={val!r}")
@@ -419,7 +438,9 @@ def deploy_portainer_image_release(stack_slug: str, tag: str) -> tuple:
     ):
         val = os.environ.get(key)
         if val:
-            if key == "PORTAINER_API_KEY" and not os.environ.get("TF_VAR_portainer_api_key"):
+            if key == "PORTAINER_API_KEY" and not os.environ.get(
+                "TF_VAR_portainer_api_key"
+            ):
                 env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
             elif key != "PORTAINER_API_KEY":
                 env_exports.append(f"export {key}={val!r}")
@@ -486,18 +507,18 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
     if target == "energy-rag":
         remote = (
             "set -e; "
-            f'TAG={tag!r}; '
-            f'DIR={ENERGY_RAG_REMOTE_DIR!r}; '
+            f"TAG={tag!r}; "
+            f"DIR={ENERGY_RAG_REMOTE_DIR!r}; "
             'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
             '  export TAG KUBECTL="sudo k3s kubectl"; '
             '  "$DIR/deploy/k3s/deploy.sh"; '
             "else "
-            '  sudo k3s kubectl -n energy-rag set image deployment/api '
-            f'api=ghcr.io/4alvit/energy-data-rag-pipeline:{tag}; '
-            '  sudo k3s kubectl -n energy-rag set image deployment/mcp '
-            f'mcp=ghcr.io/4alvit/energy-data-rag-pipeline:{tag}; '
-            '  sudo k3s kubectl -n energy-rag set image deployment/fcc '
-            f'fcc=ghcr.io/4alvit/free-claude-code:{tag}; '
+            "  sudo k3s kubectl -n energy-rag set image deployment/api "
+            f"api=ghcr.io/4alvit/energy-data-rag-pipeline:{tag}; "
+            "  sudo k3s kubectl -n energy-rag set image deployment/mcp "
+            f"mcp=ghcr.io/4alvit/energy-data-rag-pipeline:{tag}; "
+            "  sudo k3s kubectl -n energy-rag set image deployment/fcc "
+            f"fcc=ghcr.io/4alvit/free-claude-code:{tag}; "
             "  sudo k3s kubectl -n energy-rag rollout restart "
             "deployment/api deployment/mcp deployment/fcc; "
             "fi"
@@ -505,7 +526,7 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
     elif target == "observability":
         remote = (
             "set -e; "
-            f'DIR={OBSERVABILITY_REMOTE_DIR!r}; '
+            f"DIR={OBSERVABILITY_REMOTE_DIR!r}; "
             'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
             '  export KUBECTL="sudo k3s kubectl"; '
             '  "$DIR/deploy/k3s/deploy.sh"; '
@@ -522,7 +543,6 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
         logger.warning("k3s redeploy failed: %s", sanitize_for_logging(output))
         return False, "Failed: see server logs"
     return True, f"Redeployed {target} (tag={tag})"
-
 
 
 def sync_inverter_monitoring_configs() -> tuple:
@@ -549,13 +569,23 @@ def sync_inverter_monitoring_configs() -> tuple:
             tmp = dest + ".new"
             success, output = run_command(
                 [
-                    "curl", "-sSL", "--proto", "=https", "--tlsv1.2",
-                    f"{github_raw}/{name}", "-o", tmp,
+                    "curl",
+                    "-sSL",
+                    "--proto",
+                    "=https",
+                    "--tlsv1.2",
+                    f"{github_raw}/{name}",
+                    "-o",
+                    tmp,
                 ],
                 timeout=120,
             )
             if not success:
-                logger.warning("Config download failed for %s: %s", name, sanitize_for_logging(output))
+                logger.warning(
+                    "Config download failed for %s: %s",
+                    name,
+                    sanitize_for_logging(output),
+                )
                 return False, f"Failed downloading {name}"
             os.replace(tmp, dest)
 
@@ -566,7 +596,9 @@ def sync_inverter_monitoring_configs() -> tuple:
             timeout=120,
         )
         if not success:
-            logger.warning("Dashboard listing failed: %s", sanitize_for_logging(listing))
+            logger.warning(
+                "Dashboard listing failed: %s", sanitize_for_logging(listing)
+            )
             return False, "Failed listing dashboards"
 
         import json as _json
@@ -585,16 +617,27 @@ def sync_inverter_monitoring_configs() -> tuple:
             dest = os.path.join(dash_dir, name)
             success, output = run_command(
                 [
-                    "curl", "-sSL", "--proto", "=https", "--tlsv1.2",
-                    f"{github_raw}/grafana/dashboards/{name}", "-o", dest,
+                    "curl",
+                    "-sSL",
+                    "--proto",
+                    "=https",
+                    "--tlsv1.2",
+                    f"{github_raw}/grafana/dashboards/{name}",
+                    "-o",
+                    dest,
                 ],
                 timeout=120,
             )
             if not success:
-                logger.warning("Dashboard download failed for %s", sanitize_for_logging(name))
+                logger.warning(
+                    "Dashboard download failed for %s", sanitize_for_logging(name)
+                )
                 return False, f"Failed downloading dashboard {name}"
 
-        logger.info("Synced inverter-monitoring configs into %s", sanitize_for_logging(deploy_dir))
+        logger.info(
+            "Synced inverter-monitoring configs into %s",
+            sanitize_for_logging(deploy_dir),
+        )
         return True, "configs synced"
     except Exception as e:  # noqa: BLE001
         logger.warning("Config sync failed: %s", e)
@@ -667,37 +710,16 @@ def webhook_gitlab():
         return jsonify({"error": "Invalid token"}), 401
 
     payload = request.json or {}
-    event = sanitize_for_logging(request.headers.get("X-Gitlab-Event", payload.get("object_kind", "")))
+    event = sanitize_for_logging(
+        request.headers.get("X-Gitlab-Event", payload.get("object_kind", ""))
+    )
     logger.info("Received GitLab %s event", event)
 
-    project = (
-        payload.get("project", {}).get("path_with_namespace", "")
-        or payload.get("project", {}).get("name", "")
-        or ""
+    # Authentication is still mandatory even though GitLab push/tag delivery
+    # cannot authorize a release or deployment in the promoted-artifact workflow.
+    return jsonify(
+        {"status": "ignored", "reason": "GitLab automatic deployment disabled"}
     )
-    # Use short name (last path component)
-    repo = project.rsplit("/", 1)[-1] if project else ""
-    repo_key = sanitize_for_logging(repo)
-
-    if event in ("Push Hook", "push") or payload.get("object_kind") == "push":
-        ref = payload.get("ref", "")
-        branch = ref.replace("refs/heads/", "")
-        if branch and branch not in ALLOWED_BRANCHES:
-            # GitLab tag push uses refs/tags/
-            if ref.startswith("refs/tags/"):
-                tag = ref.replace("refs/tags/", "")
-                return route_k3s_or_ignore(repo, tag=tag)
-            logger.info("Ignoring GitLab push to branch: %s", sanitize_for_logging(branch))
-            return jsonify({"status": "ignored", "branch": branch})
-        return route_k3s_or_ignore(repo, tag="latest")
-
-    if event in ("Tag Push Hook", "tag_push") or payload.get("object_kind") == "tag_push":
-        ref = payload.get("ref", "")
-        tag = ref.replace("refs/tags/", "") if ref.startswith("refs/tags/") else ""
-        return route_k3s_or_ignore(repo, tag=tag or "latest")
-
-    logger.info("Ignoring GitLab event: %s repo=%s", event, repo_key)
-    return jsonify({"status": "ignored", "event": event, "repo": repo_key})
 
 
 def route_k3s_or_ignore(repo: str, tag: str = "latest"):
@@ -712,7 +734,13 @@ def route_k3s_or_ignore(repo: str, tag: str = "latest"):
         status = "deployed" if success else "failed"
         code = 200 if success else 500
         return jsonify(
-            {"status": status, "target": target, "tag": tag, "message": msg, "via": "k3s"}
+            {
+                "status": status,
+                "target": target,
+                "tag": tag,
+                "message": msg,
+                "via": "k3s",
+            }
         ), code
 
     if repo in PORTAINER_STACK_TARGETS:
@@ -737,32 +765,6 @@ def route_k3s_or_ignore(repo: str, tag: str = "latest"):
     return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
 
 
-
-def _push_paths(payload: dict) -> list:
-    """All file paths touched in a GitHub push payload."""
-    paths = []
-    for commit in payload.get("commits") or []:
-        for key in ("added", "modified", "removed"):
-            paths.extend(commit.get(key) or [])
-    return paths
-
-
-def push_awaits_ci(payload: dict) -> bool:
-    """True when this push will run inverter-monitoring CI (not paths-ignore only).
-
-    Mirrors .github/workflows/ci.yml paths-ignore: **.md, docs/**, **.json,
-    **.yaml, **.yml — those alone do not start CI, so we deploy on push.
-    Anything else awaits workflow_run completion.
-    """
-    for path in _push_paths(payload):
-        if path.startswith("docs/"):
-            continue
-        if path.endswith((".md", ".json", ".yaml", ".yml")):
-            continue
-        return True
-    return False
-
-
 def deploy_inverter_monitoring_portainer() -> tuple:
     """Sync bind-mounted configs then terraform apply Portainer stack."""
     ok, msg = sync_inverter_monitoring_configs()
@@ -775,79 +777,8 @@ def deploy_inverter_monitoring_portainer() -> tuple:
 
 
 def handle_github_workflow_run(payload: dict):
-    """Deploy after CI succeeds (Portainer path for inverter-monitoring)."""
-    action = payload.get("action", "")
-    run = payload.get("workflow_run") or {}
-    conclusion = run.get("conclusion") or ""
-    branch = run.get("head_branch") or ""
-    workflow_name = run.get("name") or ""
-    repo = (payload.get("repository") or {}).get("name", "")
-
-    logger.info(
-        "workflow_run action=%s workflow=%s conclusion=%s branch=%s repo=%s",
-        sanitize_for_logging(action),
-        sanitize_for_logging(workflow_name),
-        sanitize_for_logging(conclusion),
-        sanitize_for_logging(branch),
-        sanitize_for_logging(repo),
-    )
-
-    if action != "completed" or conclusion != "success":
-        return jsonify(
-            {
-                "status": "ignored",
-                "reason": "not a successful completion",
-                "action": action,
-                "conclusion": conclusion,
-            }
-        )
-
-    if branch not in ALLOWED_BRANCHES:
-        return jsonify({"status": "ignored", "branch": branch})
-
-    if workflow_name not in ("CI", "ci"):
-        return jsonify({"status": "ignored", "workflow": workflow_name})
-
-    if repo == "inverter-monitoring":
-        ok, msg = deploy_inverter_monitoring_portainer()
-        code = 200 if ok else 500
-        return jsonify(
-            {
-                "status": "deployed" if ok else "failed",
-                "stack": "inverter-monitoring",
-                "message": msg,
-                "via": "workflow_run+sync+terraform",
-            }
-        ), code
-
-    # k3s before Portainer so energy-rag / observability never hit Synology.
-    if repo in K3S_TARGETS:
-        target = K3S_TARGETS[repo]
-        success, msg = redeploy_k3s(target, tag="latest")
-        code = 200 if success else 500
-        return jsonify(
-            {
-                "status": "deployed" if success else "failed",
-                "target": target,
-                "message": msg,
-                "via": "workflow_run+k3s",
-            }
-        ), code
-
-    if repo in PORTAINER_STACK_TARGETS:
-        slug = PORTAINER_STACK_TARGETS[repo]
-        success, msg = redeploy_portainer_stack(slug)
-        code = 200 if success else 500
-        return jsonify(
-            {
-                "status": "deployed" if success else "failed",
-                "stack": slug,
-                "message": msg,
-                "via": "workflow_run+terraform",
-            }
-        ), code
-
-    return jsonify({"status": "ignored", "repo": sanitize_for_logging(repo)})
+    """A successful CI run is validation evidence, not a deployment request."""
+    return jsonify({"status": "ignored", "reason": "workflow deployment disabled"})
 
 
 def handle_github_release(payload: dict):
@@ -857,10 +788,26 @@ def handle_github_release(payload: dict):
         logger.info("Ignoring release action: %s", sanitize_for_logging(action))
         return jsonify({"status": "ignored", "action": action})
 
-    release = payload.get("release", {})
+    release = payload.get("release")
+    if not isinstance(release, dict):
+        return jsonify({"status": "ignored", "reason": "release metadata required"})
     tag = release.get("tag_name", "")
     if not tag:
         return jsonify({"status": "ignored", "reason": "no tag"})
+    # Missing flags are not proof of a stable release; accept explicit JSON false only.
+    if (
+        not isinstance(tag, str)
+        or not STABLE_TAG_PATTERN.fullmatch(tag)
+        or release.get("prerelease") is not False
+        or release.get("draft") is not False
+    ):
+        return jsonify(
+            {"status": "ignored", "reason": "published stable release required"}
+        )
+    if not AUTO_DEPLOY_STABLE_RELEASES:
+        return jsonify(
+            {"status": "ignored", "reason": "automatic stable deployment disabled"}
+        )
 
     repo = payload.get("repository", {}).get("name", "")
     logger.info(
@@ -893,103 +840,12 @@ def handle_github_release(payload: dict):
 
 
 def handle_github_push(payload: dict):
-    """Handle GitHub push event."""
+    """A branch or tag push never authorizes deployment."""
     ref = payload.get("ref", "")
-    branch = ref.replace("refs/heads/", "")
-    repo = payload.get("repository", {}).get("name", "")
-
-    # Tag pushes on GitHub also arrive as push with refs/tags/
-    if ref.startswith("refs/tags/"):
-        tag = ref.replace("refs/tags/", "")
-        # k3s before Portainer so energy-rag / observability never hit Synology.
-        if repo in K3S_TARGETS:
-            return route_k3s_or_ignore(repo, tag=tag)
-        if repo in PORTAINER_STACK_TARGETS:
-            slug = PORTAINER_STACK_TARGETS[repo]
-            if slug in PORTAINER_IMAGE_TARGETS:
-                success, msg = deploy_portainer_image_release(slug, tag)
-            else:
-                success, msg = redeploy_portainer_stack(slug)
-            status = "deployed" if success else "failed"
-            code = 200 if success else 500
-            return jsonify(
-                {
-                    "status": status,
-                    "stack": slug,
-                    "tag": tag,
-                    "message": msg,
-                    "via": "tag-push+terraform",
-                }
-            ), code
-        return jsonify({"status": "ignored", "reason": "tag push for unknown repo"})
-
-    if branch not in ALLOWED_BRANCHES:
-        logger.info("Ignoring push to branch: %s", sanitize_for_logging(branch))
-        return jsonify({"status": "ignored", "branch": branch})
-
-    # Synology Portainer IaC: apply only the stack dirs touched in this push.
-    if repo == "deployment-infrastructure":
-        slugs = slugs_from_github_push(payload)
-        if not slugs:
-            logger.info("deployment-infrastructure push with no deployments/* changes")
-            return jsonify({"status": "ignored", "reason": "no deployments changes"})
-        results = {}
-        for slug in slugs:
-            ok, msg = redeploy_portainer_stack(slug)
-            results[slug] = {"success": ok, "message": msg}
-        status = "deployed" if all(r["success"] for r in results.values()) else "partial"
-        code = 200 if status == "deployed" else 500
-        return jsonify(
-            {"status": status, "stacks": results, "via": "terraform-per-stack"}
-        ), code
-
-    if repo == "inverter-monitoring":
-        commits = payload.get("commits", [])
-        pusher = payload.get("pusher", {}).get("name", "unknown")
-        if push_awaits_ci(payload):
-            logger.info(
-                "Push to inverter-monitoring by %s (%s commits) — awaiting CI "
-                "workflow_run before Portainer deploy",
-                sanitize_for_logging(pusher),
-                len(commits),
-            )
-            return jsonify(
-                {
-                    "status": "ignored",
-                    "reason": "awaiting CI workflow_run",
-                    "stack": "inverter-monitoring",
-                }
-            )
-        logger.info(
-            "Config-only push to inverter-monitoring by %s — sync + Portainer TF",
-            sanitize_for_logging(pusher),
-        )
-        ok, msg = deploy_inverter_monitoring_portainer()
-        code = 200 if ok else 500
-        return jsonify(
-            {
-                "status": "deployed" if ok else "failed",
-                "stack": "inverter-monitoring",
-                "message": msg,
-                "via": "push-config+sync+terraform",
-            }
-        ), code
-
-    # k3s before Portainer so energy-rag / observability never hit Synology.
-    if repo in K3S_TARGETS:
-        return route_k3s_or_ignore(repo, tag="latest")
-
-    if repo in PORTAINER_STACK_TARGETS:
-        slug = PORTAINER_STACK_TARGETS[repo]
-        success, msg = redeploy_portainer_stack(slug)
-        status = "deployed" if success else "failed"
-        code = 200 if success else 500
-        return jsonify(
-            {"status": status, "stack": slug, "message": msg, "via": "terraform"}
-        ), code
-
-    logger.info("Ignoring push to repo: %s", sanitize_for_logging(repo))
-    return jsonify({"status": "ignored", "repo": repo})
+    branch = ref.removeprefix("refs/heads/") if isinstance(ref, str) else ""
+    return jsonify(
+        {"status": "ignored", "reason": "push deployment disabled", "branch": branch}
+    ), 200
 
 
 if __name__ == "__main__":

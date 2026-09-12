@@ -1,0 +1,1 @@
+Archived on 2026-09-12 at maintainer request. These GitHub-hosted validation, security, approval and merge workflows cannot run with this private repository account configuration. They are reference text, not active Actions workflows. Use scripts/release.py check for local validation. No paid features, higher spending limits or new runners are required.

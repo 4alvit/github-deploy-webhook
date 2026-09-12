@@ -14,5 +14,6 @@
   ],
   "notes": [
     "Infrastructure webhook has no version metadata: PR/nightly validation only until a versioned product release is declared."
-  ]
+  ],
+  "visibility": "private"
 }

@@ -3,6 +3,12 @@
 Deploy webhook for Victron home lab (Cerbo / Synology / Portainer / **k3s on h7**).
 Extracted from [`inverter-monitoring/webhook`](https://github.com/victron-venus/inverter-monitoring).
 
+<!-- ci-release-process:start -->
+## CI and deployment
+
+See [CI and deployment workflow](docs/release-workflow.md) for required checks and local commands. This repository uses validation-only policy; application release channels do not apply.
+<!-- ci-release-process:end -->
+
 ## Runtime
 
 Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
@@ -16,6 +22,7 @@ Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
 | Container | `deploy-webhook` |
 | Image | `github-deploy-webhook:latest` |
 | Orchestration | Portainer + Terraform |
+| Container user | `webhook`, UID/GID `10001:10001`, home `/home/webhook` |
 
 ## Endpoints
 
@@ -148,7 +155,7 @@ stays on Synology Portainer+TF. That Grafana is not the lean observability stack
 ## Cutover from inverter-monitoring
 
 1. Build image on Synology from this repo
-2. Copy SSH keys to `/volume1/docker/github-deploy-webhook/ssh-root`
+2. Prepare the existing SSH/secrets directories and monitoring config write access for UID/GID `10001:10001`, following the non-root cutover below
 3. Set `WEBHOOK_SECRET` and optionally `GITLAB_WEBHOOK_TOKEN` in Portainer / TF env
 4. Stop legacy: `docker stop deploy-webhook`
 5. `terraform apply` in `terraform-portainer-synology/deployments/github-deploy-webhook`
@@ -157,8 +164,10 @@ stays on Synology Portainer+TF. That Grafana is not the lean observability stack
 
 ## Redeploy this webhook image (after merge)
 
-Typical cutover on Synology (local image `github-deploy-webhook:latest`, Portainer
-stack `github-deploy-webhook`, `PullImage` false if the stack pins a local tag):
+Prepare the host permissions and both Compose definitions described below before
+this coordinated image/stack cutover. Typical cutover on Synology uses local image
+`github-deploy-webhook:latest`, Portainer stack `github-deploy-webhook`, and
+`PullImage` false if the stack pins a local tag:
 
 ```bash
 # on Synology — update the build checkout, then rebuild
@@ -167,6 +176,83 @@ git fetch origin && git checkout main && git pull --ff-only
 /usr/local/bin/docker build -t github-deploy-webhook:latest -f app/Dockerfile app/
 # then update/recreate the Portainer stack so it picks up the new local image
 ```
+
+## Non-root container cutover
+
+The image and standalone Compose definition use UID/GID `10001:10001`. Application
+code remains root-owned inside the image; Gunicorn runs as `webhook`. The existing
+NAS directory named `ssh-root` is retained to avoid moving credentials, but mounts
+read-only at `/home/webhook/.ssh`. `/tf-secrets` remains read-only.
+
+Before recreating the stack, review the dedicated directories and prepare their
+ownership on the Synology host. These are operator commands, not startup actions;
+no host permission changes are performed by the image or workflow. Back up the
+current SSH configuration and record existing permissions first. Verify UID/GID
+10001 is reserved for this service on this host.
+
+```bash
+# On Synology, after reviewing these exact paths.
+webhook_ssh=/volume1/docker/github-deploy-webhook/ssh-root
+webhook_secrets=/volume1/docker/github-deploy-webhook/tf-secrets
+webhook_configs=/volume1/docker/inverter-monitoring
+
+sudo mkdir -p "$webhook_ssh" "$webhook_secrets" "$webhook_configs/grafana/dashboards"
+sudo chown -R 10001:10001 "$webhook_ssh" "$webhook_secrets"
+sudo find "$webhook_ssh" "$webhook_secrets" -type d -exec chmod 700 {} +
+sudo find "$webhook_ssh" "$webhook_secrets" -type f -exec chmod 600 {} +
+
+# The primary monitoring sync creates/replaces two configs and dashboard JSON.
+# Change only those writable paths; preserve the other services' data ownership.
+sudo chown 10001:10001 "$webhook_configs" "$webhook_configs/grafana/dashboards"
+sudo chmod u+rwx "$webhook_configs" "$webhook_configs/grafana/dashboards"
+sudo find "$webhook_configs/grafana/dashboards" -maxdepth 1 -type f -name '*.json' -exec chown 10001:10001 {} +
+sudo find "$webhook_configs/grafana/dashboards" -maxdepth 1 -type f -name '*.json' -exec chmod u+rw {} +
+```
+
+Preserve existing read/traverse access for Grafana, Telegraf and Promtail. In
+particular, the parent `grafana` directory must remain traversable by UID 10001.
+Check Synology ACLs as well as Unix modes: an ACL denial can still prevent access.
+Do not recursively chown the monitoring directory, database volumes or other
+service data. The existing `telegraf.conf` and `promtail.yml` files are replaced
+through their writable parent directory, so their previous owner does not need
+to change.
+
+Update the mounted SSH `config` before cutover:
+
+- Set an explicit existing remote `User` for `Cerbo`, `h7` and `tf-mac` (or your
+  configured aliases). The local account is now `webhook`, so an omitted `User`
+  would select a different remote login.
+- Change any `/root/.ssh/...` `IdentityFile`, `Include` or `UserKnownHostsFile`
+  paths to `/home/webhook/.ssh/...` or home-relative paths. Use `IdentitiesOnly yes`
+  and `BatchMode yes` for the dedicated deployment keys.
+- Populate `known_hosts` from independently verified host keys before mounting it.
+  Keep `StrictHostKeyChecking yes`; the read-only directory cannot save new keys
+  or update known-host entries.
+
+Both stack definitions must change together: `compose/docker-compose.yml` in this
+repository and `terraform-portainer-synology/deployments/github-deploy-webhook/`'s
+`compose.redacted.yml`. Materialize the latter into the ignored `compose.yml` used
+by `main.tf`, preserving deployment-specific settings. Both require user
+`10001:10001`, SSH mounted at `/home/webhook/.ssh:ro`, and no Docker socket mount.
+Keep `AUTO_DEPLOY_STABLE_RELEASES=false` throughout the migration. Review the
+Terraform plan before applying the updated stack.
+
+After an operator starts the new container, verify its UID and `/health`, then
+check that SSH configuration resolves the intended user/key and that the mounted
+keys, known-host entries and required `/tf-secrets/portainer-<slug>.env` are
+readable by UID 10001. Check write access to `/deploy` and
+`/deploy/grafana/dashboards` without changing production files. These permissions
+are required for the existing monitoring-config sync. SSH continues to execute
+Terraform on `TF_DEPLOY_HOST`; `TF_DEPLOY_ROOT` remains a path on that remote host.
+An explicitly configured local-Terraform setup must separately grant UID 10001
+access to its mounted checkout and credentials.
+
+The Docker-socket restart fallback is retired from the supported container
+configuration. `run_deploy_script()` and `app/deploy-local.sh` remain legacy source
+with no route callers; the image has no Docker socket access and Compose no
+longer advertises `DEPLOY_SCRIPT`. Do not invoke that helper in the new container.
+The primary paths remain SSH to Cerbo/k3s and monitoring-config synchronization
+followed by Portainer/Terraform deployment.
 
 ## Security
 

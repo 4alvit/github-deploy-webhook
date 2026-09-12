@@ -5,14 +5,15 @@ services:
   webhook:
     image: github-deploy-webhook:latest
     container_name: deploy-webhook
+    user: "10001:10001"
     restart: unless-stopped
     network_mode: bridge
     ports:
       - "9001:9000"
     environment:
       - WEBHOOK_SECRET=${WEBHOOK_SECRET}
+      - AUTO_DEPLOY_STABLE_RELEASES=${AUTO_DEPLOY_STABLE_RELEASES:-false}
       - GITLAB_WEBHOOK_TOKEN=${GITLAB_WEBHOOK_TOKEN:-}
-      - DEPLOY_SCRIPT=/app/deploy-local.sh
       - CERBO_HOST=${CERBO_HOST:-Cerbo}
       - K3S_HOST=${K3S_HOST:-h7}
       - ENERGY_RAG_REMOTE_DIR=${ENERGY_RAG_REMOTE_DIR:-/home/alvit/deploy/energy-data-rag-pipeline}
@@ -26,6 +27,5 @@ services:
       - INVERTER_MONITORING_DEPLOY_DIR=/deploy
     volumes:
       - /volume1/docker/inverter-monitoring:/deploy:rw
-      - /var/run/docker.sock:/var/run/docker.sock
-      - /volume1/docker/github-deploy-webhook/ssh-root:/root/.ssh:ro
+      - /volume1/docker/github-deploy-webhook/ssh-root:/home/webhook/.ssh:ro
       - /volume1/docker/github-deploy-webhook/tf-secrets:/tf-secrets:ro

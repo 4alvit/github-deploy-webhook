@@ -23,6 +23,7 @@ import hmac
 import logging
 import os
 import re
+import shlex
 import subprocess
 
 from flask import Flask, jsonify, request
@@ -208,7 +209,7 @@ def _terraform_pull_cmd() -> str:
     return (
         "set -euo pipefail; "
         f"{_tf_path_export()}; "
-        f"cd {root!r} && "
+        f"cd {shlex.quote(root)} && "
         "git fetch origin main && "
         "git checkout -B main origin/main"
     )
@@ -224,7 +225,7 @@ def _terraform_apply_cmd(stack_slug: str) -> str:
     return (
         "set -euo pipefail; "
         f"{_tf_path_export()}; "
-        f"cd {root!r}/deployments/{stack_slug} && "
+        f"cd {shlex.quote(root)}/deployments/{stack_slug} && "
         "terraform init -input=false && "
         "terraform apply -input=false -auto-approve"
     )
@@ -294,7 +295,7 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
 
     env_exports = []
     if PORTAINER_URL:
-        env_exports.append(f"export TF_VAR_portainer_url={PORTAINER_URL!r}")
+        env_exports.append(f"export TF_VAR_portainer_url={shlex.quote(PORTAINER_URL)}")
     # Pass through tokens already in this process env without logging values.
     for key in (
         "TF_TOKEN_app_terraform_io",
@@ -307,18 +308,18 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
             if key == "PORTAINER_API_KEY" and not os.environ.get(
                 "TF_VAR_portainer_api_key"
             ):
-                env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
+                env_exports.append(f"export TF_VAR_portainer_api_key={shlex.quote(val)}")
             elif key != "PORTAINER_API_KEY":
-                env_exports.append(f"export {key}={val!r}")
+                env_exports.append(f"export {key}={shlex.quote(val)}")
     # Stack secrets from Synology ($TF_SECRETS_DIR/portainer-<slug>.env)
     for key, val in load_stack_tf_vars(stack_slug).items():
-        env_exports.append(f"export {key}={val!r}")
+        env_exports.append(f"export {key}={shlex.quote(val)}")
 
     if extra_env:
         for k, v in extra_env.items():
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
                 return False, "Failed: invalid env name"
-            env_exports.append(f"export {k}={v!r}")
+            env_exports.append(f"export {k}={shlex.quote(str(v))}")
 
     # Pull checkout first so apply matches the triggering commit, then apply.
     pull_remote = "; ".join(env_exports + [_terraform_pull_cmd()])
@@ -377,8 +378,8 @@ def pin_compose_image_on_tf_host(stack_slug: str, image_name: str, tag: str) -> 
         f"image = {image_name!r}\n"
         "p = pathlib.Path('compose.yml')\n"
         "text = p.read_text()\n"
-        "pat = re.compile(r'(^\\s*image:\\s*)' + re.escape(image) + r'(?:\\S+)?\\s*$', re.M)\n"
-        "new, n = pat.subn(r'\\g<1>' + image + ':' + tag, text, count=1)\n"
+        "pat = re.compile(r'(^\\s*image:\\s*)' + re.escape(image) + r'(?::\\S+|@\\S+)?\\s*$', re.M)\n"
+        "new, n = pat.subn(r'\\g<1>' + image + ':' + tag, text)\n"
         "if n != 1:\n"
         "    sys.stderr.write(f'pin failed: expected 1 image line for {image}, got {n}\\n')\n"
         "    sys.exit(1)\n"
@@ -388,12 +389,12 @@ def pin_compose_image_on_tf_host(stack_slug: str, image_name: str, tag: str) -> 
     remote = (
         "set -euo pipefail; "
         f"{_tf_path_export()}; "
-        f"cd {root!r}/deployments/{stack_slug} && "
+        f"cd {shlex.quote(root)}/deployments/{stack_slug} && "
         "if [ ! -f compose.redacted.yml ]; then "
         "  echo 'missing compose.redacted.yml' >&2; exit 1; "
         "fi; "
         "cp -f compose.redacted.yml compose.yml; "
-        f"python3 -c {py!r}"
+        f"python3 -c {shlex.quote(py)}"
     )
     logger.info(
         "Pinning compose image slug=%s image=%s tag=%s",
@@ -429,7 +430,7 @@ def deploy_portainer_image_release(stack_slug: str, tag: str) -> tuple:
 
     env_exports = []
     if PORTAINER_URL:
-        env_exports.append(f"export TF_VAR_portainer_url={PORTAINER_URL!r}")
+        env_exports.append(f"export TF_VAR_portainer_url={shlex.quote(PORTAINER_URL)}")
     for key in (
         "TF_TOKEN_app_terraform_io",
         "TFE_TOKEN",
@@ -441,15 +442,15 @@ def deploy_portainer_image_release(stack_slug: str, tag: str) -> tuple:
             if key == "PORTAINER_API_KEY" and not os.environ.get(
                 "TF_VAR_portainer_api_key"
             ):
-                env_exports.append(f"export TF_VAR_portainer_api_key={val!r}")
+                env_exports.append(f"export TF_VAR_portainer_api_key={shlex.quote(val)}")
             elif key != "PORTAINER_API_KEY":
-                env_exports.append(f"export {key}={val!r}")
+                env_exports.append(f"export {key}={shlex.quote(val)}")
     for key, val in load_stack_tf_vars(stack_slug).items():
-        env_exports.append(f"export {key}={val!r}")
+        env_exports.append(f"export {key}={shlex.quote(val)}")
     for k, v in extra.items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
             return False, "Failed: invalid env name"
-        env_exports.append(f"export {k}={v!r}")
+        env_exports.append(f"export {k}={shlex.quote(str(v))}")
 
     def _run_remote(remote: str):
         if TF_DEPLOY_HOST:
@@ -507,8 +508,8 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
     if target == "energy-rag":
         remote = (
             "set -e; "
-            f"TAG={tag!r}; "
-            f"DIR={ENERGY_RAG_REMOTE_DIR!r}; "
+            f"TAG={shlex.quote(tag)}; "
+            f"DIR={shlex.quote(ENERGY_RAG_REMOTE_DIR)}; "
             'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
             '  export TAG KUBECTL="sudo k3s kubectl"; '
             '  "$DIR/deploy/k3s/deploy.sh"; '
@@ -526,7 +527,7 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
     elif target == "observability":
         remote = (
             "set -e; "
-            f"DIR={OBSERVABILITY_REMOTE_DIR!r}; "
+            f"DIR={shlex.quote(OBSERVABILITY_REMOTE_DIR)}; "
             'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
             '  export KUBECTL="sudo k3s kubectl"; '
             '  "$DIR/deploy/k3s/deploy.sh"; '

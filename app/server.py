@@ -658,7 +658,7 @@ def run_deploy_script():
         if result.returncode == 0:
             logger.info("Deploy successful")
             return jsonify({"status": "deployed"})
-        logger.exception("Deploy failed: %s", sanitize_for_logging(result.stderr))
+        logger.error("Deploy failed: %s", sanitize_for_logging(result.stderr))
         return jsonify({"status": "failed", "error": "deploy failed"}), 500
     except subprocess.TimeoutExpired:
         logger.exception("Deploy timed out")

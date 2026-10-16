@@ -1,6 +1,6 @@
 # github-deploy-webhook
 
-Deploy webhook for Victron home lab (Cerbo / Synology / Portainer / **k3s on example-worker**).
+Deploy webhook for Victron devices, Portainer stacks and k3s workloads.
 Extracted from [`inverter-monitoring/webhook`](https://github.com/victron-venus/inverter-monitoring).
 
 <!-- ci-release-process:start -->
@@ -11,18 +11,36 @@ See [local validation and deployment](docs/release-workflow.md) for commands and
 
 ## Runtime
 
-Runs on **the same Synology**, host port **`9001`**, as a **Portainer stack**
-(managed by [`deployment-infrastructure`](https://github.com/example-org/deployment-infrastructure)
-`deployments/github-deploy-webhook`).
+The example runs on a Docker host, host port **`9001`**, as a **Portainer stack**
+managed from an operator-selected Terraform checkout under
+`deployments/github-deploy-webhook`.
 
 | | |
 |--|--|
-| Host | Synology (`192.0.2.10`) |
+| Host | Operator-configured Docker host |
 | Port | `9001` → container `9000` |
 | Container | `deploy-webhook` |
 | Image | `github-deploy-webhook:latest` |
 | Orchestration | Portainer + Terraform |
 | Container user | `webhook`, UID/GID `10001:10001`, home `/home/webhook` |
+
+## Explicit installation configuration
+
+Copy `compose/.env.example` to an untracked environment file and configure the
+reviewed SSH aliases, Portainer endpoint, Terraform checkout and Docker bind-mount
+paths for your installation. The examples contain no deployment host defaults.
+Missing `CERBO_HOST` or `K3S_HOST` disables only its SSH route; missing
+`TF_DEPLOY_ROOT` disables Terraform routes before any command or secret read.
+Optional empty k3s checkout paths select the existing kubectl fallback on the
+explicitly configured host. Provider authentication remains independently required.
+
+Before upgrading an existing installation, record its current effective values
+in that private environment file, including values previously supplied by defaults.
+Set all three host bind-mount variables to the existing directories; do not move
+credentials or data as part of this configuration change. Render and review Compose
+with `docker compose --env-file /private/path/webhook.env -f compose/docker-compose.yml config`
+locally (its output may contain secrets). This source change does not deploy or
+alter a running container, and automatic stable deployment remains off by default.
 
 ## Endpoints
 
@@ -79,13 +97,13 @@ before registry promotion. GitLab and push/CI deployment stay disabled even
 while the stable-release switch is enabled.
 
 Opted-in stable releases keep the existing routing: inverter-control uses Cerbo;
-energy-rag and lean observability use k3s on example-worker; mapped Synology stacks use
+energy-rag and lean observability use the configured k3s host; mapped Synology stacks use
 Portainer/Terraform. k3s targets always take precedence over a conflicting
 Portainer entry.
 
 ### Portainer / Terraform redeploy
 
-For stacks already managed under `deployment-infrastructure/deployments/<slug>`:
+For stacks already managed under `$TF_DEPLOY_ROOT/deployments/<slug>`:
 
 1. An explicit operator action (or an opted-in stable release) calls `redeploy_portainer_stack(slug)`.
 2. Prefer **SSH** to `TF_DEPLOY_HOST` (a host with Terraform + checkout + HCP token). If unset, run Terraform **locally** inside the container / on the NAS.
@@ -98,33 +116,33 @@ For stacks already managed under `deployment-infrastructure/deployments/<slug>`:
 |----------|---------|
 | `TF_TOKEN_app_terraform_io` or `TFE_TOKEN` | HCP Terraform API token (remote state) |
 | `TF_VAR_portainer_api_key` | Portainer API key |
-| `TF_VAR_portainer_url` / `PORTAINER_URL` | Default LAN `http://192.0.2.10:9000` (from container use host LAN IP, not `127.0.0.1`) |
-| `TF_DEPLOY_ROOT` | Checkout of `deployment-infrastructure` (default `/volume1/docker/deployment-infrastructure`) |
+| `TF_VAR_portainer_url` / `PORTAINER_URL` | Explicit Portainer endpoint reachable from the Terraform execution host; no default |
+| `TF_DEPLOY_ROOT` | Required Terraform checkout on the Terraform execution host; no default |
 | `TF_DEPLOY_HOST` | Optional SSH target that runs Terraform (recommended until terraform is installed on the NAS / mounted into the image) |
 
 
 ### Stack secrets on Synology (webhook host)
 
-The webhook runs on Synology; `terraform apply` is SSH’d to `TF_DEPLOY_HOST`
-(Mac). HCP workspace vars are **not** injected for `execution-mode = local`.
+When `TF_DEPLOY_HOST` is configured, Terraform runs over SSH on that host.
+HCP workspace vars are **not** injected for `execution-mode = local`.
 
-Keep secrets **on Synology** next to the webhook (not in git):
+Keep secrets in the operator-configured `WEBHOOK_TF_SECRETS_DIR` on the Docker host (not in git):
 
 ```bash
-/volume1/docker/github-deploy-webhook/tf-secrets/portainer-<slug>.env
+$WEBHOOK_TF_SECRETS_DIR/portainer-<slug>.env
 # chmod 600, TF_VAR_* lines; mounted read-only at /tf-secrets in the container
 ```
 
 The webhook loads that file and exports the vars over SSH before apply.
 Example: `portainer-inverter-monitoring.env` with `TF_VAR_influx_token`, etc.
 
-Recommended NAS layout: sync `deployment-infrastructure` to `/volume1/docker/deployment-infrastructure`, install a terraform binary on the NAS (or mount one), set `TF_DEPLOY_HOST` empty and mount root + credentials into the webhook container — **or** keep apply on the Mac via `TF_DEPLOY_HOST` with passwordless SSH from the container.
+Choose an explicit `TF_DEPLOY_ROOT` checkout. For local execution, install Terraform and mount the checkout and credentials into the container; leave `TF_DEPLOY_HOST` empty. For remote execution, configure `TF_DEPLOY_HOST` and its dedicated SSH credentials. Keep environment files and host paths outside Git.
 
 ### k3s redeploy (end-to-end)
 
 1. Promote and publish the approved stable image, then authorize its deployment explicitly.
 2. For an opted-in GitHub stable release, the webhook verifies its signature and stable metadata.
-3. App SSHes to `K3S_HOST` (`example-worker`) and either:
+3. App SSHes to `K3S_HOST` and either:
    - runs `deploy/k3s/deploy.sh` if the checkout exists at `ENERGY_RAG_REMOTE_DIR` / `OBSERVABILITY_REMOTE_DIR`, or
    - `kubectl set image` / `rollout restart` via `sudo k3s kubectl`.
 4. Pods roll in namespaces `energy-rag` / `observability`.
@@ -133,14 +151,14 @@ Env knobs (see `compose/.env.example`): `K3S_HOST`, `ENERGY_RAG_REMOTE_DIR`, `OB
 
 **Hard rule — k3s only (never Synology Portainer):** Explicit deployments and opted-in stable releases for
 `energy-data-rag-pipeline` / `energy-rag` and `mqtt-observability-opentelemetry` /
-`observability` are routed **only** to `redeploy_k3s()` → `K3S_HOST` (example-worker). They are
+`observability` are routed **only** to `redeploy_k3s()` → `K3S_HOST`. They are
 **not** in `PORTAINER_STACK_TARGETS`; module load fails if those maps ever overlap,
 and handlers always check `K3S_TARGETS` before Portainer so k3s wins on conflict.
 After the migration, remove any leftover Synology compose/stacks for those apps —
 do not re-add them as Portainer webhook targets.
 
 **Separate stack:** Synology `inverter-monitoring` (grafana/loki/telegraf/promtail/influxdb)
-stays on Synology Portainer+TF. That Grafana is not the lean observability stack on example-worker
+stays on Synology Portainer+TF. That Grafana is not the lean observability stack on k3s
 (prometheus/tempo/grafana).
 
 ## GitLab webhook setup
@@ -158,9 +176,9 @@ stays on Synology Portainer+TF. That Grafana is not the lean observability stack
 2. Prepare the existing SSH/secrets directories and monitoring config write access for UID/GID `10001:10001`, following the non-root cutover below
 3. Set `WEBHOOK_SECRET` and optionally `GITLAB_WEBHOOK_TOKEN` in Portainer / TF env
 4. Stop legacy: `docker stop deploy-webhook`
-5. `terraform apply` in `deployment-infrastructure/deployments/github-deploy-webhook`
+5. `terraform apply` in `$TF_DEPLOY_ROOT/deployments/github-deploy-webhook`
 6. Point GitHub webhooks at `/webhook`; GitLab at `/webhook/gitlab`
-7. For TF redeploys: sync `deployment-infrastructure` onto the NAS (or set `TF_DEPLOY_HOST`) and inject `TF_TOKEN_app_terraform_io` + `TF_VAR_portainer_api_key`
+7. For TF redeploys: sync the Terraform checkout onto the NAS (or set `TF_DEPLOY_HOST`) and inject `TF_TOKEN_app_terraform_io` + `TF_VAR_portainer_api_key`
 
 ## Redeploy this webhook image (after merge)
 
@@ -171,7 +189,7 @@ this coordinated image/stack cutover. Typical cutover on Synology uses local ima
 
 ```bash
 # on Synology — update the build checkout, then rebuild
-cd /volume1/docker/github-deploy-webhook/build
+cd "${WEBHOOK_BUILD_DIR:?Set the reviewed build checkout}"
 git fetch origin && git checkout main && git pull --ff-only
 /usr/local/bin/docker build -t github-deploy-webhook:latest -f app/Dockerfile app/
 # then update/recreate the Portainer stack so it picks up the new local image
@@ -180,9 +198,9 @@ git fetch origin && git checkout main && git pull --ff-only
 ## Non-root container cutover
 
 The image and standalone Compose definition use UID/GID `10001:10001`. Application
-code remains root-owned inside the image; Gunicorn runs as `webhook`. The existing
-NAS directory named `ssh-root` is retained to avoid moving credentials, but mounts
-read-only at `/home/webhook/.ssh`. `/tf-secrets` remains read-only.
+code remains root-owned inside the image; Gunicorn runs as `webhook`. Set `WEBHOOK_SSH_DIR` to the existing credentials directory to avoid moving
+credentials; it mounts read-only at `/home/webhook/.ssh`. `/tf-secrets` remains
+read-only.
 
 Before recreating the stack, review the dedicated directories and prepare their
 ownership on the Synology host. These are operator commands, not startup actions;
@@ -192,9 +210,9 @@ current SSH configuration and record existing permissions first. Verify UID/GID
 
 ```bash
 # On Synology, after reviewing these exact paths.
-webhook_ssh=/volume1/docker/github-deploy-webhook/ssh-root
-webhook_secrets=/volume1/docker/github-deploy-webhook/tf-secrets
-webhook_configs=/volume1/docker/inverter-monitoring
+webhook_ssh="${WEBHOOK_SSH_DIR:?Set the reviewed SSH directory}"
+webhook_secrets="${WEBHOOK_TF_SECRETS_DIR:?Set the reviewed secrets directory}"
+webhook_configs="${INVERTER_MONITORING_CONFIG_DIR:?Set the reviewed config directory}"
 
 sudo mkdir -p "$webhook_ssh" "$webhook_secrets" "$webhook_configs/grafana/dashboards"
 sudo chown -R 10001:10001 "$webhook_ssh" "$webhook_secrets"
@@ -219,8 +237,7 @@ to change.
 
 Update the mounted SSH `config` before cutover:
 
-- Set an explicit existing remote `User` for `Cerbo`, `example-worker` and `tf-example-admin` (or your
-  configured aliases). The local account is now `webhook`, so an omitted `User`
+- Set an explicit existing remote `User` for each configured deployment SSH alias. The local account is now `webhook`, so an omitted `User`
   would select a different remote login.
 - Change any `/root/.ssh/...` `IdentityFile`, `Include` or `UserKnownHostsFile`
   paths to `/home/webhook/.ssh/...` or home-relative paths. Use `IdentitiesOnly yes`
@@ -230,7 +247,7 @@ Update the mounted SSH `config` before cutover:
   or update known-host entries.
 
 Both stack definitions must change together: `compose/docker-compose.yml` in this
-repository and `deployment-infrastructure/deployments/github-deploy-webhook/`'s
+repository and the configured Terraform checkout's `deployments/github-deploy-webhook/`
 `compose.redacted.yml`. Materialize the latter into the ignored `compose.yml` used
 by `main.tf`, preserving deployment-specific settings. Both require user
 `10001:10001`, SSH mounted at `/home/webhook/.ssh:ro`, and no Docker socket mount.

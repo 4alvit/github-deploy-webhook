@@ -1,6 +1,4 @@
-# Portainer stack on Synology — same host port as legacy inverter-monitoring webhook
-# Use docker0 (network_mode: bridge) so the container can reach LAN (Mac TF host, Cerbo, h7).
-# User-defined Portainer networks on this NAS block outbound LAN access.
+# Configure reviewed host paths in an untracked .env file before starting.
 services:
   webhook:
     image: github-deploy-webhook:latest
@@ -14,18 +12,18 @@ services:
       - WEBHOOK_SECRET=${WEBHOOK_SECRET}
       - AUTO_DEPLOY_STABLE_RELEASES=${AUTO_DEPLOY_STABLE_RELEASES:-false}
       - GITLAB_WEBHOOK_TOKEN=${GITLAB_WEBHOOK_TOKEN:-}
-      - CERBO_HOST=${CERBO_HOST:-Cerbo}
-      - K3S_HOST=${K3S_HOST:-h7}
-      - ENERGY_RAG_REMOTE_DIR=${ENERGY_RAG_REMOTE_DIR:-/home/alvit/deploy/energy-data-rag-pipeline}
-      - OBSERVABILITY_REMOTE_DIR=${OBSERVABILITY_REMOTE_DIR:-/home/alvit/deploy/mqtt-observability-opentelemetry}
-      - TF_DEPLOY_HOST=${TF_DEPLOY_HOST:-tf-mac}
-      - TF_DEPLOY_ROOT=${TF_DEPLOY_ROOT:-/Users/vmedvedev/victron/terraform-portainer-synology}
-      - PORTAINER_URL=${PORTAINER_URL:-http://192.168.167.25:9000}
+      - CERBO_HOST=${CERBO_HOST:-}
+      - K3S_HOST=${K3S_HOST:-}
+      - ENERGY_RAG_REMOTE_DIR=${ENERGY_RAG_REMOTE_DIR:-}
+      - OBSERVABILITY_REMOTE_DIR=${OBSERVABILITY_REMOTE_DIR:-}
+      - TF_DEPLOY_HOST=${TF_DEPLOY_HOST:-}
+      - TF_DEPLOY_ROOT=${TF_DEPLOY_ROOT:-}
+      - PORTAINER_URL=${PORTAINER_URL:-}
       - TF_TOKEN_app_terraform_io=${TF_TOKEN_app_terraform_io:-}
       - TF_VAR_portainer_api_key=${TF_VAR_portainer_api_key:-}
       - TF_SECRETS_DIR=/tf-secrets
       - INVERTER_MONITORING_DEPLOY_DIR=/deploy
     volumes:
-      - /volume1/docker/inverter-monitoring:/deploy:rw
-      - /volume1/docker/github-deploy-webhook/ssh-root:/home/webhook/.ssh:ro
-      - /volume1/docker/github-deploy-webhook/tf-secrets:/tf-secrets:ro
+      - ${INVERTER_MONITORING_CONFIG_DIR:?Set INVERTER_MONITORING_CONFIG_DIR}:/deploy:rw
+      - ${WEBHOOK_SSH_DIR:?Set WEBHOOK_SSH_DIR}:/home/webhook/.ssh:ro
+      - ${WEBHOOK_TF_SECRETS_DIR:?Set WEBHOOK_TF_SECRETS_DIR}:/tf-secrets:ro

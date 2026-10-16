@@ -62,6 +62,7 @@ class TestShellCommands(unittest.TestCase):
             ("TF_DEPLOY_ROOT", str(self.checkout)),
             ("TF_DEPLOY_HOST", ""),
             ("PORTAINER_URL", ""),
+            ("K3S_HOST", "fixture-host"),
             ("TF_SECRETS_DIR", str(self.root / "no-secrets")),
         ):
             patcher = mock.patch.object(server, name, value)

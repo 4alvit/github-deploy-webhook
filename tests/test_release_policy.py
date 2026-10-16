@@ -122,7 +122,7 @@ class TestReleaseDeploymentPolicy(unittest.TestCase):
                 "inverter-monitoring",
                 "ottplay-foss",
                 "energy-rag",
-                "terraform-portainer-synology",
+                "deployment-infrastructure",
             ]:
                 for ref in [
                     "refs/heads/main",

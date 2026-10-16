@@ -44,24 +44,18 @@ STABLE_TAG_PATTERN = re.compile(
     r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 )
 
-CERBO_HOST = os.environ.get("CERBO_HOST", "Cerbo")
-K3S_HOST = os.environ.get("K3S_HOST", "h7")
+CERBO_HOST = os.environ.get("CERBO_HOST", "")
+K3S_HOST = os.environ.get("K3S_HOST", "")
 
 # Remote paths on K3S_HOST (clone or sync these on the node, or use kubectl set image).
-ENERGY_RAG_REMOTE_DIR = os.environ.get(
-    "ENERGY_RAG_REMOTE_DIR", "/home/alvit/deploy/energy-data-rag-pipeline"
-)
-OBSERVABILITY_REMOTE_DIR = os.environ.get(
-    "OBSERVABILITY_REMOTE_DIR", "/home/alvit/deploy/mqtt-observability-opentelemetry"
-)
+ENERGY_RAG_REMOTE_DIR = os.environ.get("ENERGY_RAG_REMOTE_DIR", "")
+OBSERVABILITY_REMOTE_DIR = os.environ.get("OBSERVABILITY_REMOTE_DIR", "")
 
 # Terraform → Portainer redeploy (Synology stacks already in Portainer)
 # Prefer SSH to TF_DEPLOY_HOST (Mac/NAS with terraform + checkout). If unset, try local.
 TF_DEPLOY_HOST = os.environ.get("TF_DEPLOY_HOST", "")
-TF_DEPLOY_ROOT = os.environ.get(
-    "TF_DEPLOY_ROOT", "/volume1/docker/terraform-portainer-synology"
-)
-PORTAINER_URL = os.environ.get("PORTAINER_URL", "http://192.168.167.25:9000")
+TF_DEPLOY_ROOT = os.environ.get("TF_DEPLOY_ROOT", "")
+PORTAINER_URL = os.environ.get("PORTAINER_URL", "")
 # Per-stack Terraform secrets on the Synology webhook host (mounted into the
 # container). Files: $TF_SECRETS_DIR/portainer-<slug>.env with TF_VAR_* lines.
 # Loaded here and exported over SSH to TF_DEPLOY_HOST — terraform runs on the
@@ -76,8 +70,8 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # GitHub/GitLab repo name → Portainer stack slug (Terraform deployments/<slug>)
 # Do NOT list energy-rag / observability repos here (see K3S_ONLY_REPOS).
 PORTAINER_STACK_TARGETS = {
-    # Repo name → deployments/<slug>. Prefer terraform-portainer-synology pushes
-    # for compose-only stacks (frigate, hls-proxy, …).
+    # Repo name → deployments/<slug>. Terraform checkout handles
+    # compose-only stacks (frigate, hls-proxy, …).
     "inverter-dashboard": "inverter-dashboard",
     "inverter-monitoring": "inverter-monitoring",
     "inverter-gateway": "inverter-gateway",
@@ -96,7 +90,7 @@ PORTAINER_IMAGE_TARGETS = {
     "inverter-dashboard": ("alvit/inverter-dashboard", True),
 }
 
-# Map GitHub/GitLab project names → k3s deploy targets on h7.
+# Map GitHub/GitLab project names → k3s deploy targets on the configured host.
 # energy-rag + lean observability (prometheus/tempo/grafana) deploy ONLY via
 # redeploy_k3s() → K3S_HOST. Never add these repos to PORTAINER_STACK_TARGETS —
 # Synology inverter-monitoring Grafana is a separate Portainer stack.
@@ -172,6 +166,9 @@ def update_inverter_control(tag: str) -> tuple:
     if not TAG_PATTERN.fullmatch(tag):
         logger.warning("Rejected release tag with invalid format")
         return False, "Failed: invalid tag format"
+
+    if not CERBO_HOST.strip():
+        return False, "Failed: CERBO_HOST is not configured"
 
     version_expected = tag.removeprefix("v")
     logger.info("Updating inverter-control to %s", sanitize_for_logging(tag))
@@ -292,6 +289,8 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
     if not SLUG_PATTERN.fullmatch(stack_slug):
         logger.warning("Rejected stack_slug with invalid format")
         return False, "Failed: invalid stack slug"
+    if not TF_DEPLOY_ROOT.strip().rstrip("/"):
+        return False, "Failed: TF_DEPLOY_ROOT is not configured"
 
     env_exports = []
     if PORTAINER_URL:
@@ -308,7 +307,9 @@ def redeploy_portainer_stack(stack_slug: str, extra_env=None) -> tuple:
             if key == "PORTAINER_API_KEY" and not os.environ.get(
                 "TF_VAR_portainer_api_key"
             ):
-                env_exports.append(f"export TF_VAR_portainer_api_key={shlex.quote(val)}")
+                env_exports.append(
+                    f"export TF_VAR_portainer_api_key={shlex.quote(val)}"
+                )
             elif key != "PORTAINER_API_KEY":
                 env_exports.append(f"export {key}={shlex.quote(val)}")
     # Stack secrets from Synology ($TF_SECRETS_DIR/portainer-<slug>.env)
@@ -369,6 +370,8 @@ def pin_compose_image_on_tf_host(stack_slug: str, image_name: str, tag: str) -> 
         return False, "Failed: invalid tag format"
     if not re.fullmatch(r"[A-Za-z0-9_./-]+", image_name):
         return False, "Failed: invalid image name"
+    if not TF_DEPLOY_ROOT.strip().rstrip("/"):
+        return False, "Failed: TF_DEPLOY_ROOT is not configured"
 
     root = TF_DEPLOY_ROOT.rstrip("/")
     # Python pin on the remote host — avoid sed quoting pitfalls.
@@ -417,6 +420,8 @@ def deploy_portainer_image_release(stack_slug: str, tag: str) -> tuple:
     if not TAG_PATTERN.fullmatch(tag):
         logger.warning("Rejected release tag with invalid format")
         return False, "Failed: invalid tag format"
+    if not TF_DEPLOY_ROOT.strip().rstrip("/"):
+        return False, "Failed: TF_DEPLOY_ROOT is not configured"
 
     image_info = PORTAINER_IMAGE_TARGETS.get(stack_slug)
     image_tag = tag
@@ -442,7 +447,9 @@ def deploy_portainer_image_release(stack_slug: str, tag: str) -> tuple:
             if key == "PORTAINER_API_KEY" and not os.environ.get(
                 "TF_VAR_portainer_api_key"
             ):
-                env_exports.append(f"export TF_VAR_portainer_api_key={shlex.quote(val)}")
+                env_exports.append(
+                    f"export TF_VAR_portainer_api_key={shlex.quote(val)}"
+                )
             elif key != "PORTAINER_API_KEY":
                 env_exports.append(f"export {key}={shlex.quote(val)}")
     for key, val in load_stack_tf_vars(stack_slug).items():
@@ -497,6 +504,8 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
     """
     if not TAG_PATTERN.fullmatch(tag):
         return False, "Failed: invalid tag format"
+    if not K3S_HOST.strip():
+        return False, "Failed: K3S_HOST is not configured"
 
     logger.info(
         "k3s redeploy target=%s tag=%s host=%s",
@@ -510,7 +519,7 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
             "set -e; "
             f"TAG={shlex.quote(tag)}; "
             f"DIR={shlex.quote(ENERGY_RAG_REMOTE_DIR)}; "
-            'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
+            'if [ -n "$DIR" ] && [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
             '  export TAG KUBECTL="sudo k3s kubectl"; '
             '  "$DIR/deploy/k3s/deploy.sh"; '
             "else "
@@ -528,7 +537,7 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
         remote = (
             "set -e; "
             f"DIR={shlex.quote(OBSERVABILITY_REMOTE_DIR)}; "
-            'if [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
+            'if [ -n "$DIR" ] && [ -x "$DIR/deploy/k3s/deploy.sh" ]; then '
             '  export KUBECTL="sudo k3s kubectl"; '
             '  "$DIR/deploy/k3s/deploy.sh"; '
             "else "
@@ -549,7 +558,7 @@ def redeploy_k3s(target: str, tag: str = "latest") -> tuple:
 def sync_inverter_monitoring_configs() -> tuple:
     """Pull telegraf/promtail/grafana dashboards into /deploy (NAS bind mount).
 
-    Configs are bind-mounted from /volume1/docker/inverter-monitoring; Terraform
+    Configs are bind-mounted from the configured host directory; Terraform
     only refreshes the Portainer stack definition. Sync files first, then
     redeploy_portainer_stack("inverter-monitoring").
     """
@@ -823,7 +832,7 @@ def handle_github_release(payload: dict):
         success, msg = update_inverter_control(tag)
         results["inverter-control"] = {"success": success, "message": msg}
     elif repo in K3S_TARGETS:
-        # Prefer k3s before Portainer (energy-rag / observability must stay on h7).
+        # Prefer k3s before Portainer (energy-rag / observability must stay on k3s).
         success, msg = redeploy_k3s(K3S_TARGETS[repo], tag=tag)
         results[K3S_TARGETS[repo]] = {"success": success, "message": msg}
     elif repo in PORTAINER_STACK_TARGETS:

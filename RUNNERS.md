@@ -13,7 +13,7 @@ gh workflow run runner-smoke.yml --repo 4alvit/github-deploy-webhook --ref main
 
 Set `CI_RUNNER_LABELS` to the JSON array containing the exact scale-set name provisioned for this repository (for example `["<repository-ci-scale-set>"]`). Where used, `CI_RUNNER_AUTOMATION_LABELS` and `CI_RUNNER_RELEASE_LABELS` name separate metadata and release pools. Keep these values when switching to `github`, so switching back needs only one variable change. Missing self-hosted labels fail scheduling rather than silently spending hosted minutes. Configure the matching scale sets before selecting self-hosted.
 
-Changing a variable affects newly evaluated jobs; cancel an already queued run and start a new one to verify the new route. The manual **Runner smoke** workflow never checks out repository code or uses deployment secrets. It uploads a small artifact with run ID, attempt, mode, OS and architecture. Verify the artifact and the controller's return to zero worker pods separately.
+Changing mode affects newly evaluated jobs; jobs already queued or running keep their assigned route. Let running jobs finish. If a queued run is obsolete, inspect its source and purpose before cancelling it. Verify the new route with **Runner smoke** on the current default branch after its pool is ready; do not rerun a deployment or release just to test routing. The manual **Runner smoke** workflow never checks out repository code or uses deployment secrets. It uploads a small artifact with run ID, attempt, mode, OS and architecture. Verify the artifact and the controller's return to zero worker pods separately.
 
 ## Lifecycle and isolation
 

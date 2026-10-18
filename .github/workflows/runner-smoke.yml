@@ -10,25 +10,99 @@ jobs:
   smoke:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Record non-sensitive runner evidence
+      - name: Verify actual runner isolation and native Docker
         env:
           RUNNER_MODE: ${{ vars.CI_RUNNER_MODE }}
+          SMOKE_PROFILE: ci
+          RUNNER_DISPLAY_NAME: ${{ runner.name }}
         run: |
           python3 - <<'PYCODE'
-          import json, os, pathlib, platform
+          import json, os, pathlib, platform, subprocess
+
+          def output(argv, timeout=30):
+              return subprocess.check_output(argv, text=True, timeout=timeout).strip()
+
+          mode = os.environ.get('RUNNER_MODE') or 'github'
+          profile = os.environ['SMOKE_PROFILE']
+          expected = {'ci': {'x86_64', 'amd64'}, 'arm64': {'aarch64', 'arm64'}}[profile]
+          image = 'docker.io/library/busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e'
+          name = 'runner-smoke-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT']
           evidence = {
-              "run_id": os.environ["GITHUB_RUN_ID"],
-              "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-              "mode": os.environ.get("RUNNER_MODE", "") or "github",
-              "os": platform.system(),
-              "architecture": platform.machine(),
+              'run_id': os.environ['GITHUB_RUN_ID'],
+              'attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'mode': mode,
+              'profile': profile,
+              'runner_name': os.environ.get('RUNNER_DISPLAY_NAME', ''),
+              'runner_environment': os.environ.get('RUNNER_ENVIRONMENT', ''),
+              'os': platform.system(),
+              'architecture': platform.machine(),
+              'uid': os.geteuid(),
+              'kernel': platform.release(),
+              'docker_image': image,
+              'passed': False,
           }
-          pathlib.Path("runner-smoke.json").write_text(json.dumps(evidence, indent=2) + "\n")
-          print("Runner reached the job; uploading smoke evidence.")
+          created = False
+          try:
+              if mode not in ('github', 'self-hosted', 'k3s'):
+                  raise RuntimeError('Unsupported CI_RUNNER_MODE')
+              if evidence['os'] != 'Linux' or evidence['architecture'] not in expected:
+                  raise RuntimeError('Runner does not have the requested native Linux architecture')
+              expected_environment = 'github-hosted' if mode == 'github' else 'self-hosted'
+              if evidence['runner_environment'] != expected_environment or not evidence['runner_name']:
+                  raise RuntimeError('Allocated runner does not match the explicit mode')
+              if evidence['uid'] == 0:
+                  raise RuntimeError('Job code must run as a non-root user')
+              if mode != 'github':
+                  if profile == 'ci' and '-gvisor' not in evidence['kernel']:
+                      raise RuntimeError('Private x64 profile must use the gVisor sandbox')
+                  if profile == 'arm64' and '-gvisor' in evidence['kernel']:
+                      raise RuntimeError('Private ARM64 profile must use its native kernel')
+              info = json.loads(output(['docker', 'info', '--format', '{{json .}}']))
+              evidence['docker_architecture'] = info['Architecture']
+              evidence['docker_os'] = info['OSType']
+              evidence['docker_server_version'] = info['ServerVersion']
+              if info['OSType'] != 'linux' or info['Architecture'] not in expected:
+                  raise RuntimeError('Docker daemon does not have the requested native architecture')
+              output(['docker', 'create', '--name', name, '--network', 'none',
+                      '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+                      '--cpus', '0.25', '--memory', '32m', '--pids-limit', '32',
+                      image, 'uname', '-m'], timeout=180)
+              created = True
+              config = json.loads(output(['docker', 'inspect', name]))[0]['HostConfig']
+              keys = ('NanoCpus', 'Memory', 'PidsLimit', 'NetworkMode', 'ReadonlyRootfs', 'CapDrop', 'SecurityOpt')
+              evidence['docker_container_limits'] = {key: config.get(key) for key in keys}
+              if not (config.get('NanoCpus') == 250000000 and config.get('Memory') == 33554432 and
+                      config.get('PidsLimit') == 32 and config.get('NetworkMode') == 'none' and
+                      config.get('ReadonlyRootfs') and 'ALL' in config.get('CapDrop', []) and
+                      any(value in ('no-new-privileges', 'no-new-privileges:true') for value in config.get('SecurityOpt', []))):
+                  raise RuntimeError('Bounded Docker configuration did not apply')
+              architecture = output(['docker', 'start', '--attach', name])
+              exit_code = output(['docker', 'inspect', '--format', '{{.State.ExitCode}}', name])
+              evidence['docker_container_architecture'] = architecture
+              evidence['docker_container_exit_code'] = exit_code
+              if exit_code != '0' or architecture not in expected:
+                  raise RuntimeError('Bounded Docker command did not complete natively')
+              evidence['passed'] = True
+              print('Runner environment, isolation and bounded Docker checks passed; uploading evidence.')
+          except Exception as error:
+              evidence['error'] = str(error)
+              raise
+          finally:
+              try:
+                  if created:
+                      subprocess.run(['docker', 'rm', '-f', name], check=True,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+              except Exception as cleanup_error:
+                  evidence['passed'] = False
+                  evidence['cleanup_error'] = str(cleanup_error)
+                  raise
+              finally:
+                  pathlib.Path('runner-smoke.json').write_text(json.dumps(evidence, indent=2) + '\n')
           PYCODE
       - name: Deliver evidence before the ephemeral runner exits
+        if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: runner-smoke-${{ github.run_id }}-${{ github.run_attempt }}

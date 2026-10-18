@@ -42,3 +42,25 @@ Static runner Deployments are retired. Do not restore their registration PVCs, b
 This repository previously had no Actions workflows. The manual smoke verifies runner routing and artifact delivery only; it does not claim to test or deploy the application.
 
 Shared reusable workflows used by private jobs are materialized locally from their pinned toolkit source with a provenance lock. This keeps execution under the caller owner and avoids cross-organization self-hosted restrictions. Update generated files through the shared generator, retaining the source SHA and hash lock.
+
+### Verify the actual runtime
+
+The manual `Runner smoke` workflow checks the allocated `RUNNER_ENVIRONMENT`
+against `CI_RUNNER_MODE`, records the runner name, effective UID, kernel and
+native Docker architecture, and rejects root job execution. Self-hosted x64
+jobs must report the gVisor kernel; a native ARM64 profile, where available,
+must use its native kernel. GitHub-hosted mode is checked independently and
+does not require gVisor.
+
+The probe runs a digest-pinned, network-disabled BusyBox container with CPU,
+memory and process limits, a read-only root filesystem, dropped capabilities
+and no new privileges. It verifies the applied limits and native execution,
+then removes the container. The `runner-smoke-<run-id>-<attempt>` artifact is
+uploaded even when a check fails and records `passed: false` with the failure.
+A successful artifact is runtime evidence, not a substitute for application CI.
+
+Run the local probe regression tests without Docker or network access:
+
+```sh
+python3 -m unittest discover -s .github/tests -p test_runner_smoke.py
+```

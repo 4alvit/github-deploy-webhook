@@ -278,3 +278,7 @@ followed by Portainer/Terraform deployment.
 - Tag / stack slug names validated against a strict character set before remote shell use
 - No Cloudflare Access JWT on the webhook hostname (GitHub/GitLab cannot send Access headers)
 - Never print Terraform / Portainer tokens
+
+## CI runner selection
+
+See [RUNNERS.md](RUNNERS.md) for GitHub-hosted / ephemeral self-hosted switching, smoke verification and legacy runner retirement.

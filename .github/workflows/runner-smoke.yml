@@ -1,0 +1,37 @@
+name: Runner smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: runner-smoke
+  cancel-in-progress: false
+jobs:
+  smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Record non-sensitive runner evidence
+        env:
+          RUNNER_MODE: ${{ vars.CI_RUNNER_MODE }}
+        run: |
+          python3 - <<'PYCODE'
+          import json, os, pathlib, platform
+          evidence = {
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "mode": os.environ.get("RUNNER_MODE", "") or "github",
+              "os": platform.system(),
+              "architecture": platform.machine(),
+          }
+          pathlib.Path("runner-smoke.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          print("Runner reached the job; uploading smoke evidence.")
+          PYCODE
+      - name: Deliver evidence before the ephemeral runner exits
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: runner-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: runner-smoke.json
+          retention-days: 7
+          if-no-files-found: error

@@ -9,12 +9,12 @@
     "custom.jsonata",
     "docker-compose",
     "dockerfile",
-    "pip_requirements",
-    "terraform"
+    "terraform",
+    "pip-compile"
   ],
-  "pip_requirements": {
+  "pip-compile": {
     "managerFilePatterns": [
-      "/(^|/)requirements[^/]*\\.(txt|pip)$/"
+      "/^requirements\\-ci\\.lock$/"
     ]
   }
 }

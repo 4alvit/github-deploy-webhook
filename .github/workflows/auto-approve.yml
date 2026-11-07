@@ -1,0 +1,28 @@
+# Read PR metadata only; the pinned workflow never checks out repository code.
+name: Auto Approve PRs
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+permissions:
+  contents: read
+concurrency:
+  group: auto-approve-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  auto-approve:
+    if: >-
+      github.event.repository.private &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["4alvit","californiantiramisu","dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login) &&
+      !github.event.pull_request.draft &&
+      (github.event.pull_request.user.login != '4alvit' ||
+       contains(github.event.pull_request.labels.*.name, 'auto-approve'))
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/toolkit-auto-approve-reusable-de4848ae46c03248095a31edc937cddd523d7ac0.yml                         # main
+    with:
+      runner-labels: ${{ (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (vars.CI_RUNNER_AUTOMATION_LABELS || '["private-runner-not-configured"]') || '["private-runner-not-configured"]' }}
+    secrets:
+      BOT_PAT: ${{ secrets.BOT_PAT }}
+      APPROVAL_PAT: ${{ secrets.APPROVAL_PAT }}

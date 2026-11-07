@@ -80,7 +80,9 @@ jobs:
 
         run: |
           bash scripts/ci.sh
-          timeout 1200s docker build --tag dependency-github-webhook --file app/Dockerfile app
+          # Execute the complete build; later checks consume source, not the unused image.
+          # Avoid loading a second unpacked copy into the bounded runner image store.
+          timeout 1200s docker build --output=type=cacheonly --tag dependency-github-webhook --file app/Dockerfile app
       - name: Validate the isolated Terraform dependency root
         env:
           TF_IN_AUTOMATION: '1'

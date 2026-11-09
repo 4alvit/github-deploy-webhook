@@ -10,9 +10,13 @@ from unittest.mock import patch
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/toolkit-auto-merge-413248b9fdb724e787097c5c56802412a49e9467.yml"
 text = WORKFLOW.read_text()
-match = re.search(r"python3 (?:-I )?- <<'PY'\n", text)
-assert match, "Missing embedded merger"
-SOURCE = textwrap.dedent(text[match.end():].rsplit("\n          PY", 1)[0])
+match = re.search(
+    r"^          TOOLKIT_AUTO_MERGE_SOURCE: \|\n(.*?)(?=^        run: \|\n)",
+    text,
+    re.MULTILINE | re.DOTALL,
+)
+assert match, "Missing literal merger source environment"
+SOURCE = textwrap.dedent(match.group(1))
 
 def own_check():
     """Represent the currently registered merger waiting on other checks."""

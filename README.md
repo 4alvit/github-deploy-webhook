@@ -195,6 +195,13 @@ git fetch origin && git checkout main && git pull --ff-only
 # then update/recreate the Portainer stack so it picks up the new local image
 ```
 
+The `app/` build context includes `requirements.txt`, the single source of the
+image's Flask and Gunicorn versions. CI installs the matching versions from
+`requirements-ci.lock`, checks the real Gunicorn application configuration, and
+builds the same Dockerfile. Update both dependency files together; the Dockerfile
+must not carry a separate package pin. A source merge does not rebuild or deploy
+the installed service.
+
 ## Non-root container cutover
 
 The image and standalone Compose definition use UID/GID `10001:10001`. Application

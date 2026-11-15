@@ -5,12 +5,14 @@ ENV HOME=/home/webhook \
 
 WORKDIR /app
 
+COPY requirements.txt /app/requirements.txt
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     git \
     openssh-client \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir --only-binary :all: flask==3.1.3 gunicorn==26.0.0
+    && pip install --no-cache-dir --only-binary :all: -r /app/requirements.txt
 
 RUN groupadd --gid 10001 webhook \
     && useradd --uid 10001 --gid 10001 --create-home \

@@ -97,7 +97,20 @@ jobs:
 
 
             def gh(*args):
-                return subprocess.check_output(['gh', *args], text=True).strip()
+                return subprocess.check_output(
+                    ['gh', *args], text=True, stderr=subprocess.PIPE).strip()
+
+            def gh_api_optional(path):
+                """Read an API resource, treating a purged resource as absent."""
+                try:
+                    return json.loads(gh('api', path))
+                except subprocess.CalledProcessError as error:
+                    stderr = error.stderr or ''
+                    if isinstance(stderr, bytes):
+                        stderr = stderr.decode('utf-8', 'replace')
+                    if re.search(r'\b404\b', stderr) or 'Not Found' in stderr:
+                        return None
+                    raise
 
 
             def merge_author_email():
@@ -544,8 +557,11 @@ jobs:
                         return False
                     candidate_id, job_id = match.groups()
                     if candidate_id not in run_cache:
-                        run_cache[candidate_id] = json.loads(gh('api', f'repos/{repo}/actions/runs/{candidate_id}'))
+                        run_cache[candidate_id] = gh_api_optional(
+                            f'repos/{repo}/actions/runs/{candidate_id}')
                     candidate = run_cache[candidate_id]
+                    if candidate is None:
+                        return False
                     if ((candidate.get('repository') or {}).get('full_name') != repo
                             or candidate.get('id') != int(candidate_id)
                             or candidate.get('workflow_id') != workflow_id):
@@ -554,8 +570,11 @@ jobs:
                     # Resolve the actual Actions job and require exactly one matching
                     # GitHub Actions check on this head, with that job's check ID.
                     if job_id not in job_cache:
-                        job_cache[job_id] = json.loads(gh('api', f'repos/{repo}/actions/jobs/{job_id}'))
+                        job_cache[job_id] = gh_api_optional(
+                            f'repos/{repo}/actions/jobs/{job_id}')
                     job = job_cache[job_id]
+                    if job is None:
+                        return False
                     if (job.get('id') != int(job_id) or job.get('run_id') != int(candidate_id)
                             or job.get('name') != name):
                         return False

@@ -1,22 +1,144 @@
-"""Execute the vendored merger with mocked metadata; never call GitHub."""
-# Narrow actual-ref regressions from Toolkit test_auto_merge.py@76f79dc0efed6766d3d975cf51b4f003ffa7c168.
+"""Execute the merger from the Toolkit revision the caller pins; never call GitHub's API."""
+
 import copy
+import hashlib
+import json
 import os
 import re
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import Request, urlopen
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/toolkit-auto-merge-413248b9fdb724e787097c5c56802412a49e9467.yml"
-text = WORKFLOW.read_text()
-match = re.search(
-    r"^          TOOLKIT_AUTO_MERGE_SOURCE: \|\n(.*?)(?=^        run: \|\n)",
-    text,
-    re.MULTILINE | re.DOTALL,
+TOOLKIT = "victron-venus/venus-os-ci-toolkit"
+SOURCE_PATH = ".github/workflows/auto-merge.yml"
+ROOT = Path(__file__).resolve().parents[2]
+CALLER = ROOT / ".github/workflows/auto-merge.yml"
+CALLER_USES = re.compile(
+    r"^[ \t]*uses:[ \t]*"
+    + re.escape(f"{TOOLKIT}/{SOURCE_PATH}")
+    + r"@([0-9a-f]{40})[ \t]*(?:#.*)?$",
+    re.MULTILINE,
 )
-assert match, "Missing literal merger source environment"
-SOURCE = textwrap.dedent(match.group(1))
+PINNED_SOURCE_HASHES = {
+    "07545885900bbf964a1e059cd8e8082f395cd146": (
+        "8aca72b2a5d3e1a3ccdd59a9ae804349cb53332f6b8ed67cb0128486981cdd19"
+    ),
+}
+MARKER = "          TOOLKIT_AUTO_MERGE_SOURCE: |\n"
+RUNNER = (
+    "        run: |\n"
+    "          python3 -I - <<'PY'\n"
+    "          import os\n"
+    "          exec(compile(os.environ.pop('TOOLKIT_AUTO_MERGE_SOURCE'), "
+    "'<stdin>', 'exec'))\n"
+    "          PY\n"
+)
+
+
+def caller_pin(path=None):
+    """Derive the tested revision from the caller workflow that actually runs it."""
+    pins = CALLER_USES.findall((path or CALLER).read_text())
+    if len(pins) != 1:
+        raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow")
+    return pins[0]
+
+
+def expected_digest(pin):
+    """Return the reviewed hash for the pinned revision and refuse unrecorded ones."""
+    try:
+        return PINNED_SOURCE_HASHES[pin]
+    except KeyError:
+        raise ValueError(f"No recorded Toolkit workflow hash for revision {pin}") from None
+
+
+PIN = caller_pin()
+URL = f"https://raw.githubusercontent.com/{TOOLKIT}/{PIN}/{SOURCE_PATH}"
+SOURCE_SHA256 = expected_digest(PIN)
+
+
+def read_workflow():
+    """Read the pinned workflow: local override for offline runs, HTTPS otherwise."""
+    local = os.environ.get("TOOLKIT_AUTO_MERGE_WORKFLOW")
+    if local:
+        return Path(local).read_bytes()
+    request = Request(URL, headers={"User-Agent": "auto-merge-regression-test"})
+    with urlopen(request, timeout=30) as response:  # noqa: S310 - fixed HTTPS URL
+        return response.read()
+
+
+def validate_workflow(text):
+    """Accept only the canonical env-source launcher shape around the merger."""
+    if text.count(MARKER) != 1 or not text.endswith(RUNNER):
+        raise ValueError("Missing canonical env-source merger transport")
+    body = text.split(MARKER, 1)[1][: -len(RUNNER)]
+    if not body or any(
+        line.strip() and not line.startswith(" " * 12) for line in body.splitlines()
+    ):
+        raise ValueError("Malformed merger source literal")
+    return textwrap.dedent(body).rstrip("\n") + "\n"
+
+
+def load_source(raw=None):
+    """Fail closed unless the pinned source is unchanged and structurally valid."""
+    if raw is None:
+        raw = read_workflow()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != SOURCE_SHA256:
+        raise ValueError(f"Pinned Toolkit workflow hash differs: {digest}")
+    return validate_workflow(raw.decode("utf-8"))
+
+
+WORKFLOW = Path(f"toolkit-auto-merge-{PIN}.yml")
+RAW = read_workflow()
+text = RAW.decode("utf-8")
+SOURCE = load_source(RAW)
+
+
+class PinnedSourceTests(unittest.TestCase):
+    """Refuse a stale, unrecorded or restructured Toolkit workflow before executing it."""
+
+    def caller(self, *lines):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "auto-merge.yml"
+        path.write_text("jobs:\n  auto-merge:\n" + "".join(lines))
+        return path
+
+    def test_caller_pin_matches_the_recorded_source(self):
+        self.assertEqual(hashlib.sha256(read_workflow()).hexdigest(), SOURCE_SHA256)
+
+    def test_mutable_missing_or_ambiguous_caller_reference_is_refused(self):
+        good = f"    uses: {TOOLKIT}/{SOURCE_PATH}@{PIN}\n"
+        for lines in (
+            ("    uses: " + f"{TOOLKIT}/{SOURCE_PATH}@main\n",),
+            ("    uses: ./" + f".github/workflows/toolkit-auto-merge-{PIN}.yml\n",),
+            (),
+            (good, good),
+        ):
+            with self.subTest(lines=lines):
+                with self.assertRaisesRegex(ValueError, "exactly one"):
+                    caller_pin(self.caller(*lines))
+
+    def test_unrecorded_revision_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "No recorded Toolkit workflow hash"):
+            expected_digest("0" * 40)
+
+    def test_changed_source_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "hash differs"):
+            load_source(b"# changed\n")
+
+    def test_transport_drift_is_refused(self):
+        for changed in (
+            text.replace(MARKER, "          OTHER_SOURCE: |\n"),
+            text.replace("python3 -I - <<'PY'", "python3 - <<'PY'"),
+        ):
+            with self.subTest(changed=changed[-120:]):
+                with self.assertRaisesRegex(ValueError, "transport"):
+                    validate_workflow(changed)
+
 
 def own_check():
     """Represent the currently registered merger waiting on other checks."""
@@ -33,6 +155,7 @@ def pr(author="californiantiramisu", head="abc", state="SUCCESS"):
     return {
         "state": "OPEN",
         "isDraft": False,
+        "mergeStateStatus": "CLEAN",
         "author": {"login": author},
         "baseRefName": "main",
         "baseRefOid": "base",

@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: ./.github/workflows/toolkit-auto-merge-413248b9fdb724e787097c5c56802412a49e9467.yml                         # main
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@07545885900bbf964a1e059cd8e8082f395cd146
     with:
       runner-labels: ${{ (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (vars.CI_RUNNER_AUTOMATION_LABELS || '["private-runner-not-configured"]') || '["private-runner-not-configured"]' }}
       reviewed-merge: true

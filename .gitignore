@@ -20,3 +20,5 @@ release-dist/
 # Local CI coverage output
 coverage.xml
 A*S.md
+
+AGENTS.md

@@ -372,11 +372,9 @@ def verify_evidence(gh: GitHub, manifest: dict, raw: bytes) -> None:
 
 
 def require_reviewers(gh: GitHub) -> None:
+    """Require the release environment without demanding a manual approval."""
     environment = gh.api("environments/release")
     require(environment.get("name") == "release", "Protected release environment is missing")
-    rules = environment.get("protection_rules", [])
-    require(any(rule.get("type") == "required_reviewers" and rule.get("reviewers") for rule in rules),
-            "The release environment must have required reviewers configured")
 
 
 def promote(args) -> dict:

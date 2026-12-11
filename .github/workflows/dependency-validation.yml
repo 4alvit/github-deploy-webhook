@@ -7,6 +7,10 @@ on:
 
 permissions:
   contents: read
+  # The ladder's gate reads tier job conclusions and its closer cancels tiers
+  # left without a runner, so a caller that grants only `contents` is refused
+  # before any job starts.
+  actions: write
 
 concurrency:
   group: dependency-validation-${{ github.event.pull_request.number || github.ref }}
@@ -22,83 +26,87 @@ jobs:
         github.event.pull_request.base.ref == github.event.repository.default_branch &&
         contains(fromJSON('["4alvit","californiantiramisu","renovate[bot]"]'), github.event.pull_request.user.login)) ||
        (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
-    # Existing private pool only: missing labels fail closed, with no hosted fallback.
-    runs-on: ${{ fromJSON((vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (vars.CI_RUNNER_LABELS || '["private-runner-not-configured"]') || '["private-runner-not-configured"]') }}
-    timeout-minutes: 45
-    env:
-      PYTHONDONTWRITEBYTECODE: '1'
-      GIT_OPTIONAL_LOCKS: '0'
-      GOTOOLCHAIN: local
-    defaults:
-      run:
-        working-directory: application
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          path: application
-          persist-credentials: false
-          fetch-depth: 0
+    permissions:
+      contents: read
+      actions: write
+    # One definition, four providers. The ladder runs this repository's own
+    # suite on whichever tier can start it, in the order run.cloud ->
+    # GitHub-hosted -> Blacksmith -> self-hosted, so one run fails over instead
+    # of failing. Blacksmith provisions organization runners only, so a
+    # personal account skips that tier. The suite used to pin itself to the
+    # single-worker private pool, where every repository's validation
+    # serialized behind whichever job held it.
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@28ff8fea84401c9b85446eafa3332af1b6d4f7db
+    with:
+      # The check name the repository's merge automation watches.
+      gate-name: Dependency validation
+      python-version: '3.12'
+      node-version: '24'
+      uv-version: '0.13.4'
+      # The job validated the pull-request head with full history so the
+      # documentation-scope and merge-base checks could read real ancestors.
+      fetch-depth: 0
+      suite-timeout-minutes: 45
+      # The ladder checks out at the workspace root and installs python, node
+      # and uv with its pinned actions. The job used to check the head commit
+      # into `application/` and install Terraform itself, so both are recreated
+      # here; `bash -euo pipefail` already wraps this text, and a failed line
+      # fails the tier instead of being retried elsewhere with less work done.
+      setup-command: |
+        set -euo pipefail
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '24'
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: '0.13.4'
-          enable-cache: false
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
-        with:
-          terraform_version: '1.15.7'
-          terraform_wrapper: false
-      - name: Test reviewed merge against the actual default branch
-        run: python3 -I .github/scripts/test_renovate_merge_base.py
-      - name: Prepare isolated source checkers
-        run: |
-          set -euo pipefail
-          printf 'UV_CACHE_DIR=%s/dependency-uv-cache\nTRIVY_CACHE_DIR=%s/dependency-trivy-cache\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          python3 -m venv "$RUNNER_TEMP/dependency-python"
-          printf '%s\n' 'PyYAML==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc' > "$RUNNER_TEMP/dependency-requirements.txt"
-          "$RUNNER_TEMP/dependency-python/bin/pip" install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/dependency-requirements.txt"
-          printf '%s\n' "$RUNNER_TEMP/dependency-python/bin" >> "$GITHUB_PATH"
-          mkdir "$RUNNER_TEMP/dependency-bin"
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz --output "$RUNNER_TEMP/dependency-actionlint.tar.gz"
-          printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$RUNNER_TEMP/dependency-actionlint.tar.gz" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/dependency-actionlint.tar.gz" -C "$RUNNER_TEMP/dependency-bin" actionlint
-          bash scripts/install-security-tools.sh "$RUNNER_TEMP/dependency-bin"
-          printf '%s\n' "$RUNNER_TEMP/dependency-bin" >> "$GITHUB_PATH"
-      - name: Require the existing validation toolchain
-        run: |
-          set -euo pipefail
-          test "$(uname -s)-$(uname -m)" = Linux-x86_64
-          for tool in python3 node bash actionlint uv trivy docker timeout terraform; do command -v "$tool" >/dev/null; done
-      - name: Run complete existing source and dependency validation
+        # The pinned Terraform archive is a Linux/x64 build, and the suite
+        # asserts this platform before it runs.
+        test "$(uname -s)-$(uname -m)" = Linux-x86_64
 
-        run: |
-          bash scripts/ci.sh
-          # Execute the complete build; later checks consume source, not the unused image.
-          # Avoid loading a second unpacked copy into the bounded runner image store.
-          timeout 1200s docker build --output=type=cacheonly --tag dependency-github-webhook --file app/Dockerfile app
-      - name: Validate the isolated Terraform dependency root
-        env:
-          TF_IN_AUTOMATION: '1'
-          CHECKPOINT_DISABLE: '1'
-        run: |
-          set -euo pipefail
-          tf_root="$(mktemp -d "$RUNNER_TEMP/webhook-terraform.XXXXXX")"
-          trap 'rm -rf "$tf_root"' EXIT
-          # Export tracked configuration only; never copy local state, credentials or variable values.
-          git ls-files -z -- 'terraform/*.tf' 'terraform/.terraform.lock.hcl' | while IFS= read -r -d '' path; do
-            test -f "$path" && test ! -L "$path"
-            cp -- "$path" "$tf_root/$(basename "$path")"
-          done
-          test -f "$tf_root/versions.tf"
-          terraform -chdir="$tf_root" fmt -check
-          terraform -chdir="$tf_root" init -backend=false -input=false -no-color
-          terraform -chdir="$tf_root" validate -no-color
-      - name: Run complete existing OSS source security checks
-        run: bash scripts/ci.sh security
+        # Validate the pull-request head itself, not the merge commit the
+        # ladder's own checkout selects for a pull_request event.
+        git checkout --detach '${{ github.event.pull_request.head.sha || github.sha }}'
+
+        terraform_version=1.15.7
+        mkdir -p "$RUNNER_TEMP/dependency-bin"
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 \
+          "https://releases.hashicorp.com/terraform/${terraform_version}/terraform_${terraform_version}_linux_amd64.zip" \
+          --output "$RUNNER_TEMP/terraform.zip"
+        printf '%s  %s\n' 73bbb8f5188ad75d4fb853fd100ae4d7e146ef7af7db18776109642fdb7759d2 "$RUNNER_TEMP/terraform.zip" | sha256sum --check --strict
+        python3 - "$RUNNER_TEMP/terraform.zip" "$RUNNER_TEMP/dependency-bin" <<'PYUNZIP'
+        import sys, zipfile
+        zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])
+        PYUNZIP
+        chmod 0755 "$RUNNER_TEMP/dependency-bin/terraform"
+
+        # Job-level env a reusable-workflow call cannot set on the caller job.
+        printf 'PYTHONDONTWRITEBYTECODE=1\nGIT_OPTIONAL_LOCKS=0\nGOTOOLCHAIN=local\n' >> "$GITHUB_ENV"
+
+        printf 'UV_CACHE_DIR=%s/dependency-uv-cache\nTRIVY_CACHE_DIR=%s/dependency-trivy-cache\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        python3 -m venv "$RUNNER_TEMP/dependency-python"
+        printf '%s\n' 'PyYAML==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc' > "$RUNNER_TEMP/dependency-requirements.txt"
+        "$RUNNER_TEMP/dependency-python/bin/pip" install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/dependency-requirements.txt"
+        printf '%s\n' "$RUNNER_TEMP/dependency-python/bin" >> "$GITHUB_PATH"
+        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 90 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz --output "$RUNNER_TEMP/dependency-actionlint.tar.gz"
+        printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 "$RUNNER_TEMP/dependency-actionlint.tar.gz" | sha256sum --check --strict
+        tar -xzf "$RUNNER_TEMP/dependency-actionlint.tar.gz" -C "$RUNNER_TEMP/dependency-bin" actionlint
+        bash scripts/install-security-tools.sh "$RUNNER_TEMP/dependency-bin"
+        printf '%s\n' "$RUNNER_TEMP/dependency-bin" >> "$GITHUB_PATH"
+
+        export PATH="$RUNNER_TEMP/dependency-bin:$RUNNER_TEMP/dependency-python/bin:$PATH"
+        for tool in python3 node bash actionlint uv trivy docker timeout terraform; do command -v "$tool" >/dev/null; done
+      suite-command: |
+        set -euo pipefail
+        python3 -I .github/scripts/test_renovate_merge_base.py
+        bash scripts/ci.sh
+        # Execute the complete build; later checks consume source, not the unused image.
+        # Avoid loading a second unpacked copy into the bounded runner image store.
+        timeout 1200s docker build --output=type=cacheonly --tag dependency-github-webhook --file app/Dockerfile app
+        tf_root="$(mktemp -d "$RUNNER_TEMP/webhook-terraform.XXXXXX")"
+        trap 'rm -rf "$tf_root"' EXIT
+        # Export tracked configuration only; never copy local state, credentials or variable values.
+        git ls-files -z -- 'terraform/*.tf' 'terraform/.terraform.lock.hcl' | while IFS= read -r -d '' path; do
+          test -f "$path" && test ! -L "$path"
+          cp -- "$path" "$tf_root/$(basename "$path")"
+        done
+        test -f "$tf_root/versions.tf"
+        terraform -chdir="$tf_root" fmt -check
+        terraform -chdir="$tf_root" init -backend=false -input=false -no-color
+        terraform -chdir="$tf_root" validate -no-color
+        bash scripts/ci.sh security

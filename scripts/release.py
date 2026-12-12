@@ -14,12 +14,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Modes where this checkout still runs every declared check. `local` keeps all
+# CI on the workstation; `self-hosted` adds dependency validation on the private
+# pool, while the validation and security entrypoints stay local. Both therefore
+# execute the same `local_checks` list here.
+EXECUTION_MODES = ("local", "self-hosted")
+
 
 def configuration():
     """Reject incomplete local policies before executing any repository command."""
     policy = json.loads((ROOT / ".release-policy.json").read_text())
-    if policy.get("ci_execution") != "local" or policy.get("mode") != "validation-only":
-        raise ValueError("This client requires a local validation-only policy")
+    if policy.get("mode") != "validation-only":
+        raise ValueError("This client requires a validation-only policy")
+    if policy.get("ci_execution") not in EXECUTION_MODES:
+        raise ValueError(
+            "Unsupported ci_execution: expected one of " + ", ".join(EXECUTION_MODES)
+        )
     commands = policy.get("local_checks")
     if not isinstance(commands, list) or not commands:
         raise ValueError("local_checks must be a nonempty list of reviewed commands")
@@ -50,7 +60,7 @@ def main():
                 json.dumps(
                     {
                         "repository": policy["repository"],
-                        "ci_execution": "local",
+                        "ci_execution": policy["ci_execution"],
                         "local_checks": policy["local_checks"],
                         "note": (
                             "Configuration only. Run check to validate; "

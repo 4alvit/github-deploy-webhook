@@ -38,6 +38,6 @@ jobs:
       reviewed-single-pass: true
       allow-dependabot-actions-review: true
       allow-owned-bot-actions-review: true
-      required-status-checks: "Dependency validation"
+      required-status-checks: "Dependency validation / Dependency validation"
     secrets:
       BOT_PAT: ${{ secrets.BOT_PAT }}

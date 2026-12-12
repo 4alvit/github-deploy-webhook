@@ -50,7 +50,7 @@ if [[ "${1:-}" == security || "${1:-}" == bandit ]]; then
   fi
   exit 0
 fi
-uv venv .venv-ci --python "${CI_PYTHON_VERSION:-3.12}" --allow-existing
+uv venv .venv-ci --python /usr/bin/python3 --allow-existing
 uv pip sync --python .venv-ci/bin/python --require-hashes requirements-ci.lock
 .venv-ci/bin/python -m compileall -q app tests
 .venv-ci/bin/python -m unittest discover -s tests -v

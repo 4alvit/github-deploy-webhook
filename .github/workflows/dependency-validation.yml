@@ -79,7 +79,15 @@ jobs:
         printf 'PYTHONDONTWRITEBYTECODE=1\nGIT_OPTIONAL_LOCKS=0\nGOTOOLCHAIN=local\n' >> "$GITHUB_ENV"
 
         printf 'UV_CACHE_DIR=%s/dependency-uv-cache\nTRIVY_CACHE_DIR=%s/dependency-trivy-cache\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-        python3 -m venv "$RUNNER_TEMP/dependency-python"
+        # The interpreter on PATH is the toolchain one, whose libpython lives outside
+        # the default loader path; a test here re-executes it with a scrubbed
+        # environment and would then fail to start. Prefer the distribution python,
+        # whose shared library the loader always finds, and prove it under an empty
+        # environment before the suite depends on it.
+        venv_python=/usr/bin/python3
+        [ -x "$venv_python" ] || venv_python="$(command -v python3)"
+        "$venv_python" -m venv "$RUNNER_TEMP/dependency-python"
+        env -u LD_LIBRARY_PATH -u PYTHONHOME "$RUNNER_TEMP/dependency-python/bin/python3" -c 'import sys'
         printf '%s\n' 'PyYAML==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc' > "$RUNNER_TEMP/dependency-requirements.txt"
         "$RUNNER_TEMP/dependency-python/bin/pip" install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/dependency-requirements.txt"
         printf '%s\n' "$RUNNER_TEMP/dependency-python/bin" >> "$GITHUB_PATH"

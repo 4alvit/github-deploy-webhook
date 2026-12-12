@@ -36,7 +36,7 @@ jobs:
     # personal account skips that tier. The suite used to pin itself to the
     # single-worker private pool, where every repository's validation
     # serialized behind whichever job held it.
-    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@da0a3cfb3f5f1b110973b6e12ed0297b8d6c2289
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@2b680c5f7d42780049ee38af90c0e955b6fe0f45
     with:
       # The check name the repository's merge automation watches.
       gate-name: Dependency validation

@@ -9,7 +9,7 @@ concurrency:
 jobs:
   smoke:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(github.event.repository.private == true && (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER_LABELS || '[]') (github.event.repository.private == true && '[]') || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - name: Verify actual runner isolation and native Docker

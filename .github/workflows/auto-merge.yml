@@ -38,6 +38,9 @@ jobs:
       reviewed-single-pass: true
       allow-dependabot-actions-review: true
       allow-owned-bot-actions-review: true
-      required-status-checks: "Dependency validation / Dependency validation"
+      # `Image build` is a second required context because the ladder suite no
+      # longer builds the image: without it here, a red container build would
+      # not block the merge.
+      required-status-checks: "Dependency validation / Dependency validation, Image build"
     secrets:
       BOT_PAT: ${{ secrets.BOT_PAT }}

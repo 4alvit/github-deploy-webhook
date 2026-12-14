@@ -98,14 +98,11 @@ jobs:
         printf '%s\n' "$RUNNER_TEMP/dependency-bin" >> "$GITHUB_PATH"
 
         export PATH="$RUNNER_TEMP/dependency-bin:$RUNNER_TEMP/dependency-python/bin:$PATH"
-        for tool in python3 node bash actionlint uv trivy docker timeout terraform; do command -v "$tool" >/dev/null; done
+        for tool in python3 node bash actionlint uv trivy timeout terraform; do command -v "$tool" >/dev/null; done
       suite-command: |
         set -euo pipefail
         python3 -I .github/scripts/test_renovate_merge_base.py
         bash scripts/ci.sh
-        # Execute the complete build; later checks consume source, not the unused image.
-        # Avoid loading a second unpacked copy into the bounded runner image store.
-        timeout 1200s docker build --output=type=cacheonly --tag dependency-github-webhook --file app/Dockerfile app
         tf_root="$(mktemp -d "$RUNNER_TEMP/webhook-terraform.XXXXXX")"
         trap 'rm -rf "$tf_root"' EXIT
         # Export tracked configuration only; never copy local state, credentials or variable values.
@@ -118,3 +115,54 @@ jobs:
         terraform -chdir="$tf_root" init -backend=false -input=false -no-color
         terraform -chdir="$tf_root" validate -no-color
         bash scripts/ci.sh security
+
+
+  # The reviewed runtime recipe still builds from the base digest it pins.
+  # That property belongs to the image and cannot be proven by a source test:
+  # `docker build` resolves the pinned `FROM python@sha256:…`, runs the
+  # apt-get set and installs the exact runtime pins inside it. So it is a job of
+  # its own on the run.cloud tier, the only container-capable tier this account
+  # has, and it is named in the merge automation's required contexts exactly as
+  # the ladder gate is: a red build blocks the merge instead of passing it.
+  # Removing it from the ladder suite is what lets that suite run on the
+  # daemon-less private pool again, and the pooled tier now fails this job
+  # rather than skipping the build.
+  image-build:
+    name: Image build
+    if: >-
+      github.event.repository.private &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.base.ref == github.event.repository.default_branch &&
+        contains(fromJSON('["4alvit","californiantiramisu","renovate[bot]"]'), github.event.pull_request.user.login)) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+    permissions:
+      contents: read
+    # One container tier exists in this account, and it is the run.cloud pool:
+    # GitHub-hosted compute refuses a private repository, and the private pool
+    # has no daemon. The sentinel label is the ladder's own fail-closed value,
+    # so an unset variable leaves this job without a runner instead of moving a
+    # container build onto the pool.
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_CLOUD_LABELS != '' && vars.CI_RUNNER_CLOUD_LABELS || '["private-runner-not-configured"]') }}
+    timeout-minutes: 25
+    steps:
+      - name: Harden the runner (audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build the reviewed runtime recipe
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(uname -s)-$(uname -m)" = Linux-x86_64
+          git checkout --detach "$HEAD_SHA"
+          # The build consumes source, not an image: no tag is kept and the
+          # unpacked result never reaches the runner's image store.
+          timeout 1200s docker build --output=type=cacheonly \
+            --tag dependency-github-webhook --file app/Dockerfile app

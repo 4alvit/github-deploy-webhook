@@ -7,7 +7,7 @@
       "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@3fda993253a0beafb8310bf2dc9f7065be05e48e"
     },
     ".github/workflows/dependency-validation.yml": {
-      "dependency-validation": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@32127949eec3b9b6505d25c8674c9aeefd927a63"
+      "dependency-validation": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@ce02fff623060ca402df0bef0e1f7dbc179b91ac"
     },
     ".github/workflows/runner-smoke.yml": {
       "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@d75879d5528b2e83295778e858e64c29e4bde812"
@@ -24,10 +24,10 @@
       "source_path": ".github/workflows/auto-merge.yml",
       "source_sha": "3fda993253a0beafb8310bf2dc9f7065be05e48e"
     },
-    ".github/workflows/toolkit-runner-ladder-32127949eec3b9b6505d25c8674c9aeefd927a63.yml": {
-      "sha256": "9747c985661343c408d86e8afed1cd78717148b8e292bb4068df7c1239a29f81",
+    ".github/workflows/toolkit-runner-ladder-ce02fff623060ca402df0bef0e1f7dbc179b91ac.yml": {
+      "sha256": "4f310bdfdaefd28fb57653ef590ae90b89e80588cca8cf3940dbe049b81cef1d",
       "source_path": ".github/workflows/runner-ladder.yml",
-      "source_sha": "32127949eec3b9b6505d25c8674c9aeefd927a63"
+      "source_sha": "ce02fff623060ca402df0bef0e1f7dbc179b91ac"
     },
     ".github/workflows/toolkit-runner-smoke-d75879d5528b2e83295778e858e64c29e4bde812.yml": {
       "sha256": "edfe0fc8dac8dfe72546d513ffe1537b002139266acb938fc11490a72534deba",

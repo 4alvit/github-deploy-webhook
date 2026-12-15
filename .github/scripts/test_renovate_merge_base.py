@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -20,6 +21,12 @@ CALLER_USES = re.compile(
     r"^[ \t]*uses:[ \t]*"
     + re.escape(f"{TOOLKIT}/{SOURCE_PATH}")
     + r"@([0-9a-f]{40})[ \t]*(?:#.*)?$",
+    re.MULTILINE,
+)
+LOCK = ROOT / ".github/ci-toolkit-workflows.lock.json"
+CALLER_BUNDLE = re.compile(
+    r"^[ \t]*uses:[ \t]*\./\.github/workflows/toolkit-auto-merge-([0-9a-f]{40})\.yml"
+    r"[ \t]*(?:#.*)?$",
     re.MULTILINE,
 )
 PINNED_SOURCE_HASHES = {
@@ -41,12 +48,38 @@ RUNNER = (
 )
 
 
-def caller_pin(path=None):
-    """Derive the tested revision from the caller workflow that actually runs it."""
-    pins = CALLER_USES.findall((path or CALLER).read_text())
-    if len(pins) != 1:
+def lock_revision(caller, lock=None, root=None):
+    """Return the revision the generated lock records for this caller's call."""
+    base = Path(root or ROOT).resolve()
+    relative = Path(caller).resolve().relative_to(base).as_posix()
+    path = Path(lock) if lock else base / ".github/ci-toolkit-workflows.lock.json"
+    try:
+        recorded = json.loads(path.read_text())["calls"][relative]["auto-merge"]
+    except FileNotFoundError:
+        raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow: no lock")
+    except (KeyError, ValueError):
+        raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow: no call")
+    match = re.fullmatch(re.escape(f"{TOOLKIT}/{SOURCE_PATH}") + r"@([0-9a-f]{40})", recorded)
+    if match is None:
+        raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow: other source")
+    return match.group(1)
+
+
+def caller_pin(path=None, lock=None, root=None):
+    """Derive the tested revision from the tree that actually runs it."""
+    caller = Path(path or CALLER)
+    text = caller.read_text()
+    pins = CALLER_USES.findall(text)
+    bundles = CALLER_BUNDLE.findall(text)
+    if len(pins) + len(bundles) != 1:
         raise ValueError("Caller must pin exactly one Toolkit auto-merge workflow")
-    return pins[0]
+    if pins:
+        return pins[0]
+    recorded = lock_revision(caller, lock=lock, root=root)
+    if recorded != bundles[0]:
+        raise ValueError("Caller and lock name different Toolkit auto-merge revisions")
+    expected_digest(recorded)
+    return recorded
 
 
 def expected_digest(pin):
@@ -113,17 +146,54 @@ class PinnedSourceTests(unittest.TestCase):
     def test_caller_pin_matches_the_recorded_source(self):
         self.assertEqual(hashlib.sha256(read_workflow()).hexdigest(), SOURCE_SHA256)
 
+    def generated(self, lines, recorded=None):
+        """Write a caller, and the lock that either records it or does not."""
+        root = Path(tempfile.TemporaryDirectory().name)
+        self.addCleanup(shutil.rmtree, root, True)
+        caller = root / ".github/workflows/auto-merge.yml"
+        caller.parent.mkdir(parents=True)
+        caller.write_text("jobs:\n  auto-merge:\n" + "".join(lines))
+        if recorded is not None:
+            (root / ".github/ci-toolkit-workflows.lock.json").write_text(json.dumps(
+                {"calls": {".github/workflows/auto-merge.yml": {"auto-merge": recorded}}}))
+        return caller, root
+
     def test_mutable_missing_or_ambiguous_caller_reference_is_refused(self):
         good = f"    uses: {TOOLKIT}/{SOURCE_PATH}@{PIN}\n"
         for lines in (
             ("    uses: " + f"{TOOLKIT}/{SOURCE_PATH}@main\n",),
-            ("    uses: ./" + f".github/workflows/toolkit-auto-merge-{PIN}.yml\n",),
             (),
             (good, good),
         ):
             with self.subTest(lines=lines):
                 with self.assertRaisesRegex(ValueError, "exactly one"):
                     caller_pin(self.caller(*lines))
+
+    def test_a_vendored_caller_is_resolved_through_the_lock(self):
+        caller, root = self.generated(
+            ("    uses: ./" + f".github/workflows/toolkit-auto-merge-{PIN}.yml\n",),
+            recorded=f"{TOOLKIT}/{SOURCE_PATH}@{PIN}")
+        self.assertEqual(caller_pin(caller, root=root), PIN)
+
+    def test_a_bundle_without_a_lock_is_refused(self):
+        caller, root = self.generated(
+            ("    uses: ./" + f".github/workflows/toolkit-auto-merge-{PIN}.yml\n",))
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            caller_pin(caller, root=root)
+
+    def test_a_lock_that_disagrees_with_the_caller_is_refused(self):
+        caller, root = self.generated(
+            ("    uses: ./" + f".github/workflows/toolkit-auto-merge-{PIN}.yml\n",),
+            recorded=f"{TOOLKIT}/{SOURCE_PATH}@" + "b" * 40)
+        with self.assertRaisesRegex(ValueError, "different Toolkit auto-merge revisions"):
+            caller_pin(caller, root=root)
+
+    def test_a_lock_that_names_an_unreviewed_revision_is_refused(self):
+        caller, root = self.generated(
+            ("    uses: ./" + ".github/workflows/toolkit-auto-merge-" + "b" * 40 + ".yml\n",),
+            recorded=f"{TOOLKIT}/{SOURCE_PATH}@" + "b" * 40)
+        with self.assertRaisesRegex(ValueError, "No recorded Toolkit workflow hash"):
+            caller_pin(caller, root=root)
 
     def test_unrecorded_revision_is_refused(self):
         with self.assertRaisesRegex(ValueError, "No recorded Toolkit workflow hash"):

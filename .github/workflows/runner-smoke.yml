@@ -8,6 +8,7 @@ on:
         type: string
       profile:
         description: Native runner profile to qualify
+        type: choice
         required: true
         default: ci
         options: [ci, arm64]

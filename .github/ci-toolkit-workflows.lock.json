@@ -8,6 +8,9 @@
     },
     ".github/workflows/dependency-validation.yml": {
       "dependency-validation": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@32127949eec3b9b6505d25c8674c9aeefd927a63"
+    },
+    ".github/workflows/runner-smoke.yml": {
+      "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@d75879d5528b2e83295778e858e64c29e4bde812"
     }
   },
   "files": {
@@ -25,6 +28,11 @@
       "sha256": "9747c985661343c408d86e8afed1cd78717148b8e292bb4068df7c1239a29f81",
       "source_path": ".github/workflows/runner-ladder.yml",
       "source_sha": "32127949eec3b9b6505d25c8674c9aeefd927a63"
+    },
+    ".github/workflows/toolkit-runner-smoke-d75879d5528b2e83295778e858e64c29e4bde812.yml": {
+      "sha256": "edfe0fc8dac8dfe72546d513ffe1537b002139266acb938fc11490a72534deba",
+      "source_path": ".github/workflows/runner-smoke.yml",
+      "source_sha": "d75879d5528b2e83295778e858e64c29e4bde812"
     }
   },
   "local": {},

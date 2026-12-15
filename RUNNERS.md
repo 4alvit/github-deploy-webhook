@@ -64,3 +64,7 @@ Run the local probe regression tests without Docker or network access:
 ```sh
 python3 -m unittest discover -s .github/tests -p test_runner_smoke.py
 ```
+
+## Current route
+
+`CI_RUNNER_LABELS` and `CI_RUNNER_AUTOMATION_LABELS` are `["runcloud-standard-4"]`. The `private-015b933e02c1-ci` and `private-015b933e02c1-automation` scale sets were deleted with the `arc-private-ci` namespace on 2026-12-14; `private-9f95fd05bbfc-arm64` (`arc-private-arm64`) and `private-562022016361-lan` (`arc-private-lan`) are the only surviving private scale sets. `self-hosted` mode therefore resolves to the run.cloud tier, which the ladder places after GitHub-hosted. A label that names no runner does not fail a job, it queues it, so this record and the repository variables must move together.

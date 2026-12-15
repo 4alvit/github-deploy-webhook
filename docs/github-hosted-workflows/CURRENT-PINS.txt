@@ -1,0 +1,18 @@
+Archived templates, current pins
+
+The files in this directory are reference text archived on 2026-09-12, not active
+Actions workflows. They are preserved byte for byte, and context.txt records each
+one's sha256, so they still name the toolkit revision they were archived against:
+
+  auto-approve.yml.txt   victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@1e83ae03864498dddfd2c8432d465b0ea1dbfa44
+  auto-merge.yml.txt     victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@3d88973b6ff0d8895f98e608d66c2815a47e5dff
+
+Both revisions predate the archive and no caller has used them since. Every active
+caller in this repository pins the toolkit at:
+
+  3fda993253a0beafb8310bf2dc9f7065be05e48e
+
+If you copy a call out of an archived template, change the revision to the pin
+above — or to whatever this repository's own callers pin today — and re-check the
+with: inputs and secrets: against the workflow's workflow_call: block at that
+revision, because the archived call predates several optional inputs.

@@ -67,4 +67,14 @@ python3 -m unittest discover -s .github/tests -p test_runner_smoke.py
 
 ## Current route
 
-`CI_RUNNER_LABELS` and `CI_RUNNER_AUTOMATION_LABELS` are `["runcloud-standard-4"]`. The `private-015b933e02c1-ci` and `private-015b933e02c1-automation` scale sets were deleted with the `arc-private-ci` namespace on 2026-12-14; `private-9f95fd05bbfc-arm64` (`arc-private-arm64`) and `private-562022016361-lan` (`arc-private-lan`) are the only surviving private scale sets. `self-hosted` mode therefore resolves to the run.cloud tier, which the ladder places after GitHub-hosted. A label that names no runner does not fail a job, it queues it, so this record and the repository variables must move together.
+`CI_RUNNER_LABELS` is `["self-hosted","jit-ci-github-deploy-webhook"]`, the jit runner broker's CI pool in
+`4alvit/k3s-self-healing` (`deployments/16-jit-runner-broker`).
+`CI_RUNNER_AUTOMATION_LABELS` is `["self-hosted","jit-automation-github-deploy-webhook"]`, the broker's
+`automation-github-deploy-webhook` pool. The bot jobs keep a label set of their own: a write-scoped
+`pull_request_target` job must not queue behind a CI suite whose deadline is
+1800-2400 seconds, on the same label set that untrusted pull-request code lands on.
+The `private-015b933e02c1-ci` and `private-015b933e02c1-automation` scale sets were deleted with the
+`arc-private-ci` namespace on 2026-12-14; `private-9f95fd05bbfc-arm64`
+(`arc-private-arm64`) and `private-562022016361-lan` (`arc-private-lan`) are the
+only surviving private scale sets. A label that names no runner does not fail a job,
+it queues it, so this record and the repository variables must move together.

@@ -6,7 +6,8 @@
   "validation_workflows": [
     "dependency-validation.yml",
     "auto-merge.yml",
-    "auto-approve.yml"
+    "auto-approve.yml",
+    "toolkit-drift.yml"
   ],
   "artifact_pattern": "release-assets*",
   "local_checks": [

@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: ./.github/workflows/toolkit-auto-approve-reusable-77d823a3eda35079a04e906048456cbac68c8417.yml                          # main
+    uses: ./.github/workflows/toolkit-auto-approve-reusable-ac435cf0038e3f886abe660ec34c8d769ce0d505.yml                                                                                                  # main
     with:
       runner-labels: ${{ (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (vars.CI_RUNNER_AUTOMATION_LABELS || '["private-runner-not-configured"]') || '["private-runner-not-configured"]' }}
     secrets:

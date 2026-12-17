@@ -1,4 +1,7 @@
 {
+  "provenance": {
+    "toolkit_revision": "8b4c4f833d000c53f00ab426e598672c2fab339a"
+  },
   "schema": 1,
   "repository": "4alvit/github-deploy-webhook",
   "mode": "validation-only",

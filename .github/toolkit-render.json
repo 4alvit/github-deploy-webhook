@@ -1,7 +1,8 @@
 {
   "schema": 1,
   "source": "venus-os-ci-toolkit/scripts/install_release.py",
-  "revision": "193c1c9831c7cdc5481c5a87b1ba246e92e90fa5",
+  "revision": "4f9519d22d01dfb70ff124b69a29efdf4619c416",
+  "channel": "stable",
   "files": {
     ".github/workflows/toolkit-drift.yml": "51f8d68c1029c659d397234912b0b75217b1f9b601d063d5738a191629659132",
     ".sonarcloud.properties": "54c3db495fe9d1cdd85abaaf42563855a419a2134ca4485dca1ca4f0e2e3011f",

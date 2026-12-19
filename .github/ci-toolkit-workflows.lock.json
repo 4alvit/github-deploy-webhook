@@ -1,38 +1,38 @@
 {
   "calls": {
     ".github/workflows/auto-approve.yml": {
-      "auto-approve": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "auto-approve": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     },
     ".github/workflows/auto-merge.yml": {
-      "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     },
     ".github/workflows/dependency-validation.yml": {
-      "dependency-validation": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "dependency-validation": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     },
     ".github/workflows/runner-smoke.yml": {
-      "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     }
   },
   "files": {
-    ".github/workflows/toolkit-auto-approve-reusable-16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51.yml": {
-      "sha256": "8a4f2636fecb43d0a95ffe5ccb920818f122c7b85076217b7d0b54fa70ab4a65",
+    ".github/workflows/toolkit-auto-approve-reusable-f54b96a99c159abe7f52046176bf6e3f8e6bf29d.yml": {
+      "sha256": "36fee6b08701b7d58c2ae7784e12ee4f7944183cb1e685d9e857890d825e637d",
       "source_path": ".github/workflows/auto-approve-reusable.yml",
-      "source_sha": "16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "source_sha": "f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     },
-    ".github/workflows/toolkit-auto-merge-16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51.yml": {
-      "sha256": "2c255e0473d0f1b64941fc75db5b8b173739e9d6fb9ce17f651a4079d405ce15",
+    ".github/workflows/toolkit-auto-merge-f54b96a99c159abe7f52046176bf6e3f8e6bf29d.yml": {
+      "sha256": "1c38afe6258b5e39ee7527a9e42fa97a02eb5ecb57de908cf57dbb6b7200684f",
       "source_path": ".github/workflows/auto-merge.yml",
-      "source_sha": "16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "source_sha": "f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     },
-    ".github/workflows/toolkit-runner-ladder-16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51.yml": {
-      "sha256": "cc6a4e3e29bde5caacbda6f7ec0e7a44bcbed53f4fc711b9f3e2da02616e14ea",
+    ".github/workflows/toolkit-runner-ladder-f54b96a99c159abe7f52046176bf6e3f8e6bf29d.yml": {
+      "sha256": "8938a3356bb9578f4ac31bf73a7eaaca690d5e994f874290340fad2ba0df3373",
       "source_path": ".github/workflows/runner-ladder.yml",
-      "source_sha": "16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "source_sha": "f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     },
-    ".github/workflows/toolkit-runner-smoke-16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51.yml": {
-      "sha256": "c65ae1a8d24c524feef444044c398314965b4a47e3afde558f2280315403b697",
+    ".github/workflows/toolkit-runner-smoke-f54b96a99c159abe7f52046176bf6e3f8e6bf29d.yml": {
+      "sha256": "362616d3213dddbacf749bf719c3ceeda454071ceed64e23f10de929c16679f5",
       "source_path": ".github/workflows/runner-smoke.yml",
-      "source_sha": "16fa162d45e3aabd4dc8b2be1a0b968d35ee9b51"
+      "source_sha": "f54b96a99c159abe7f52046176bf6e3f8e6bf29d"
     }
   },
   "local": {},

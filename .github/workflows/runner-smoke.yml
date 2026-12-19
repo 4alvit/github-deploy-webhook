@@ -24,7 +24,7 @@ concurrency:
 jobs:
   smoke:
     name: Prove the pool this run landed on
-    uses: ./.github/workflows/toolkit-runner-smoke-ef16a77cdbcd5b8e3073c91fcba7dc0dc2694a5d.yml
+    uses: ./.github/workflows/toolkit-runner-smoke-fb3079095ed6bd29b80a24247c3aca898e0325ba.yml
     with:
       runner-labels: ${{ inputs.runner-labels }}
       profile: ${{ inputs.profile }}

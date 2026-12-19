@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: ./.github/workflows/toolkit-auto-merge-ef16a77cdbcd5b8e3073c91fcba7dc0dc2694a5d.yml
+    uses: ./.github/workflows/toolkit-auto-merge-fb3079095ed6bd29b80a24247c3aca898e0325ba.yml
     with:
       runner-labels: ${{ (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (vars.CI_RUNNER_AUTOMATION_LABELS || '["private-runner-not-configured"]') || '["private-runner-not-configured"]' }}
       reviewed-merge: true

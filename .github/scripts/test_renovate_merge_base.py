@@ -330,6 +330,7 @@ class SinglePassReviewedTests(unittest.TestCase):
         base_refs=None,
         failure=None,
         rejected_merges=(),
+        budget=None,
     ):
         """Mock only metadata transport; execute the actual main and merge decision."""
         import json  # pylint: disable=import-outside-toplevel
@@ -353,6 +354,14 @@ class SinglePassReviewedTests(unittest.TestCase):
                 return json.dumps({"id": 123456, "login": "merge-account", "type": "User"})
             if args == ("api", "repos/example/repo", "--jq", ".default_branch"):
                 return "main"
+            # Reading the budget is free and the reviewed merger makes it its first
+            # question, so the fake has to answer it before any observation.
+            if args[:2] == ("api", "rate_limit"):
+                return json.dumps(
+                    budget
+                    if budget is not None
+                    else {"limit": 5000, "remaining": 5000, "reset": 1893456000}
+                )
             if args[:2] == ("pr", "merge"):
                 if int(args[2]) in rejected_merges:
                     raise self.code["subprocess"].CalledProcessError(1, args)
@@ -555,6 +564,14 @@ class SinglePassReviewedTests(unittest.TestCase):
                 self.assertFalse(
                     self.merges(self.run_once([ready, ready, ready | change]))
                 )
+
+    def test_exhausted_budget_names_the_reset_before_reading_anything(self):
+        """A pass that cannot cover its reads stops and says when GitHub restores them."""
+        with self.assertRaisesRegex(RuntimeError, "GitHub restores its budget at"):
+            self.run_once(
+                [self.ready()] * 3,
+                budget={"limit": 5000, "remaining": 4, "reset": 1893456000},
+            )
 
 if __name__ == "__main__":
     unittest.main()

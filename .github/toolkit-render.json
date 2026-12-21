@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "venus-os-ci-toolkit/scripts/install_release.py",
-  "revision": "e85d150a3c4fea8c1767a56246eacae02ef53baf",
+  "revision": "9b25982f1a5ce8f9e99efa08d28ac5f276a47036",
   "channel": "stable",
   "files": {
     ".github/workflows/toolkit-drift.yml": "e24ecd9634edf8fcc2c70d3ebcf7d34004d153503b0809dd447c353808111c18",

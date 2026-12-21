@@ -36,7 +36,7 @@ jobs:
     # personal account skips that tier. The suite used to pin itself to the
     # single-worker private pool, where every repository's validation
     # serialized behind whichever job held it.
-    uses: ./.github/workflows/toolkit-runner-ladder-e85d150a3c4fea8c1767a56246eacae02ef53baf.yml
+    uses: ./.github/workflows/toolkit-runner-ladder-9b25982f1a5ce8f9e99efa08d28ac5f276a47036.yml
     with:
       # The check name the repository's merge automation watches.
       gate-name: Dependency validation

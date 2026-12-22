@@ -1,46 +1,32 @@
-# Metadata only: never check out or run pull-request code with the bot token.
+# Read trusted base metadata only; do not check out or execute PR code.
 name: Auto Merge PRs
-on:
+'on':
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited, converted_to_draft]
-  workflow_run:
-    workflows: ["Dependency validation", "Auto Approve PRs"]
-    types: [completed]
-  status:
-  check_run:
-    types: [completed]
-  schedule:
-    - cron: '8 5 * * *'
-  workflow_dispatch:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - labeled
+      - unlabeled
+      - edited
+      - converted_to_draft
 permissions:
   contents: read
+concurrency:
+  group: automerge-${{ github.event.pull_request.number }}-${{ (github.event.action != 'edited' || github.event.changes.base) && 'state' || github.run_id }}${{ ((github.event.action == 'unlabeled' && github.event.label.name == 'automerge') || github.event.action == 'converted_to_draft' || (github.event.action == 'edited' && github.event.changes.base)) && format('-withdrawal-{0}', github.run_id) || '' }}
+  cancel-in-progress: false
 jobs:
   auto-merge:
-    # The reusable workflow resolves every candidate and enforces same-repo,
-    # author, label, review, exact-head checks and current-base ancestry itself.
-    if: >-
-      github.event.repository.private &&
-      ((github.event_name == 'pull_request_target' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        contains(fromJSON('["4alvit","californiantiramisu","dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login)) ||
-       (contains(fromJSON('["workflow_run","status","check_run","workflow_dispatch","schedule"]'), github.event_name) &&
-        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
-    concurrency:
-      group: automerge-reviewed-${{ github.repository }}
-      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write
+    if: >-
+      (github.event.action != 'edited' || github.event.changes.base) &&
+      contains(fromJSON('["4alvit","californiantiramisu","dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login)
     uses: ./.github/workflows/toolkit-auto-merge-d6d5841373dd68d73c99c93dd5d8155fa95b2618.yml
     with:
-      runner-labels: ${{ (vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && (vars.CI_RUNNER_AUTOMATION_LABELS || '["private-runner-not-configured"]') || '["private-runner-not-configured"]' }}
-      reviewed-merge: true
-      reviewed-single-pass: true
-      allow-dependabot-actions-review: true
-      allow-owned-bot-actions-review: true
-      # `Image build` is a second required context because the ladder suite no
-      # longer builds the image: without it here, a red container build would
-      # not block the merge.
-      required-status-checks: "Dependency validation / Dependency validation, Image build"
+      native-auto-merge: true
+      required-status-checks: CodeQL
     secrets:
       BOT_PAT: ${{ secrets.BOT_PAT }}

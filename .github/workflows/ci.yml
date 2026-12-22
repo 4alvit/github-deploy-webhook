@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/toolkit-runner-ladder-d6d5841373dd68d73c99c93dd5d8155fa95b2618.yml
+    permissions:
+      contents: read
+      actions: write
+    with:
+      gate-name: CI
+      python-version: "3.12"
+      uv-version: "0.13.4"
+      suite-command: |
+        bash scripts/ci.sh
+      suite-timeout-minutes: 25

@@ -6,8 +6,11 @@
     ".github/workflows/auto-merge.yml": {
       "auto-merge": "victron-venus/venus-os-ci-toolkit/.github/workflows/auto-merge.yml@d6d5841373dd68d73c99c93dd5d8155fa95b2618"
     },
-    ".github/workflows/dependency-validation.yml": {
-      "dependency-validation": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@d6d5841373dd68d73c99c93dd5d8155fa95b2618"
+    ".github/workflows/ci.yml": {
+      "ci": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@d6d5841373dd68d73c99c93dd5d8155fa95b2618"
+    },
+    ".github/workflows/release-security.yml": {
+      "security": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-ladder.yml@d6d5841373dd68d73c99c93dd5d8155fa95b2618"
     },
     ".github/workflows/runner-smoke.yml": {
       "smoke": "victron-venus/venus-os-ci-toolkit/.github/workflows/runner-smoke.yml@d6d5841373dd68d73c99c93dd5d8155fa95b2618"
@@ -35,7 +38,11 @@
       "source_sha": "d6d5841373dd68d73c99c93dd5d8155fa95b2618"
     }
   },
-  "local": {},
+  "local": {
+    ".github/workflows/quality-gate.yml": {
+      "check-5": ".github/workflows/toolkit-drift.yml"
+    }
+  },
   "schema": 1,
   "upstream": "victron-venus/venus-os-ci-toolkit"
 }

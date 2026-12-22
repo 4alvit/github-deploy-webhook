@@ -1,25 +1,70 @@
 {
-  "provenance": {
-    "toolkit_revision": "d6d5841373dd68d73c99c93dd5d8155fa95b2618"
-  },
   "schema": 1,
   "repository": "4alvit/github-deploy-webhook",
-  "mode": "validation-only",
+  "mode": "release",
   "default_branch": "main",
   "validation_workflows": [
-    "dependency-validation.yml",
-    "auto-merge.yml",
-    "auto-approve.yml",
+    "ci.yml",
+    "codeql.yml",
+    "release-security.yml",
+    "dependency-review.yml",
+    "workflow-syntax.yml",
     "toolkit-drift.yml"
   ],
   "artifact_pattern": "release-assets*",
+  "version_file": "SOURCE_VERSION",
   "local_checks": [
     "bash scripts/ci.sh",
     "bash scripts/ci.sh security"
   ],
   "notes": [
-    "This operational webhook has no application release version. Validation and security scans run locally; production deployment remains an explicit operator action."
+    "Source archive only: the webhook service, its Compose and Terraform configuration and the deployment documentation; no device credentials, tunnel tokens or operator secrets.",
+    "Acceptance installs the extracted archive and runs its test suite on the host; it does not dispatch a deployment, contact a Cerbo device, a Synology NAS or a k3s cluster.",
+    "Production deployment remains an explicit operator action through the platform's own apply."
   ],
-  "visibility": "private",
-  "ci_execution": "self-hosted"
+  "visibility": "public",
+  "single_entry_ci": true,
+  "release_notes": "CHANGELOG.md",
+  "versioning": {
+    "schema": 1,
+    "promotion": "promote-bytes",
+    "files": [
+      {
+        "path": "SOURCE_VERSION",
+        "format": "text",
+        "value": "package"
+      }
+    ],
+    "artifacts": [
+      {
+        "path": "github-deploy-webhook-*.tar.gz",
+        "format": "tar-text",
+        "member": "github-deploy-webhook/SOURCE_VERSION",
+        "value": "package"
+      }
+    ],
+    "toolkit_revision": "d6d5841373dd68d73c99c93dd5d8155fa95b2618",
+    "required_build_receipts": [
+      "release-inputs-package.json"
+    ]
+  },
+  "change_scope": {
+    "documentation_paths": [
+      "docs/README.md"
+    ],
+    "required_paths": [
+      "README.md",
+      "CHANGELOG.md"
+    ],
+    "always_validate_workflows": [
+      "codeql.yml",
+      "release-security.yml"
+    ]
+  },
+  "release_concurrency": {
+    "queue": "single"
+  },
+  "version_state": {
+    "file": "SOURCE_VERSION"
+  }
 }

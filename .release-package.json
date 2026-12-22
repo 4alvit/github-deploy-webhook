@@ -1,0 +1,15 @@
+{
+  "name": "github-deploy-webhook",
+  "include": [
+    "SOURCE_VERSION",
+    "app",
+    "compose",
+    "terraform",
+    "docs",
+    "README.md",
+    "RUNNERS.md",
+    "CHANGELOG.md",
+    "requirements-ci.lock",
+    ".release-policy.json"
+  ]
+}

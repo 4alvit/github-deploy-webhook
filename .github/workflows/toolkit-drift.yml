@@ -16,9 +16,7 @@
 # are in ../CONSUMER_GUIDE.md.
 name: Toolkit vendor drift
 on:
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call: {}
 permissions:
   contents: read
 jobs:

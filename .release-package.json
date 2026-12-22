@@ -1,6 +1,7 @@
 {
   "name": "github-deploy-webhook",
   "include": [
+    "SOURCE_VERSION",
     "app",
     "compose",
     "terraform",

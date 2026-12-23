@@ -213,6 +213,14 @@ jobs:
           if failed:
               raise SystemExit(f'Release blocked: {failed}')
           PY
+      - name: Record what validation did not evaluate
+        id: unevaluated
+        env:
+          LEGS: ${{ needs.checks.outputs.unevaluated }}
+        run: |
+          printf 'unevaluated=%s\n' "$LEGS" >> "$GITHUB_OUTPUT"
+    outputs:
+      unevaluated: ${{ steps.unevaluated.outputs.unevaluated }}
   candidate:
     needs:
       - prepare
@@ -266,6 +274,7 @@ jobs:
           RELEASE_EXECUTION_CHECK_RUN_ID: ${{ job.check_run_id }}
           CHANNEL: ${{ needs.prepare.outputs.channel }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          UNELEVALUATED_LEGS: ${{ needs.gate.outputs.unevaluated }}
         run: python3 scripts/release_versioned.py publish --repo "$GITHUB_REPOSITORY" --assets .release-assets
       - name: Store immutable promotion evidence
         if: ${{ steps.publication.outputs.status != 'superseded' && steps.publication.outputs.status != 'reused' }}
@@ -369,6 +378,7 @@ jobs:
           RELEASE_EXECUTION_CHECK_RUN_ID: ${{ job.check_run_id }}
           CHANNEL: ${{ needs.prepare.outputs.channel }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          UNELEVALUATED_LEGS: ${{ needs.gate.outputs.unevaluated }}
         run: python3 scripts/release_versioned.py publish --repo "$GITHUB_REPOSITORY" --assets .release-assets
       - name: Store immutable promotion evidence
         if: ${{ steps.publication.outputs.status != 'superseded' && steps.publication.outputs.status != 'reused' }}

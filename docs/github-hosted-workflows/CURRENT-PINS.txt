@@ -10,7 +10,7 @@ one's sha256, so they still name the toolkit revision they were archived against
 Both revisions predate the archive and no caller has used them since. Every active
 caller in this repository pins the toolkit at:
 
-  3fda993253a0beafb8310bf2dc9f7065be05e48e
+  20b6abe639e90b78e11b74ec0676a366b55e607f
 
 If you copy a call out of an archived template, change the revision to the pin
 above — or to whatever this repository's own callers pin today — and re-check the

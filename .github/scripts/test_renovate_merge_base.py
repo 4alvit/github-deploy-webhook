@@ -30,6 +30,9 @@ CALLER_BUNDLE = re.compile(
     re.MULTILINE,
 )
 PINNED_SOURCE_HASHES = {
+    "20b6abe639e90b78e11b74ec0676a366b55e607f": (
+        "c5cb2da0881c39ff5385bcb18b4b031949267c07410d33f18f72294e621c0046"
+    ),
     "7bfbe9d92582b138fe3c7d27c2b199cb3dfc97cf": (
         "c5cb2da0881c39ff5385bcb18b4b031949267c07410d33f18f72294e621c0046"
     ),

@@ -43,7 +43,7 @@
         "value": "package"
       }
     ],
-    "toolkit_revision": "20b6abe639e90b78e11b74ec0676a366b55e607f",
+    "toolkit_revision": "d2117b0e108afcd9f664c9d4461bed990f2c770f",
     "required_build_receipts": [
       "release-inputs-package.json"
     ]
